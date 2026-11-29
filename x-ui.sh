@@ -2277,7 +2277,7 @@ iplimit_main() {
             show_menu
             ;;
         1)
-            echo "IP Limit bans apply host-wide and can interrupt other clients behind a shared relay."
+            echo "IP 限制封禁是全局生效的，可能会中断共享中继后的其他客户端。"
             confirm "启用 IP 限制并重启正在运行的面板以应用该选择？" "n"
             if [[ $? == 0 ]]; then
                 install_iplimit
@@ -2420,15 +2420,15 @@ setup_fail2ban_for_lifecycle() {
     if [[ -z "$choice" ]]; then
         choice=false
         if [[ "$mode" == "install" && "${NONINTERACTIVE:-1}" == "0" ]]; then
-            echo "IP Limit bans apply host-wide and can interrupt other clients behind a shared relay."
-            if confirm "Install Fail2ban and enable IP Limit?" "n"; then
+            echo "IP 限制封禁是全局生效的，可能会中断共享中继后的其他客户端。"
+            if confirm "安装 Fail2ban 并启用 IP 限制？" "n"; then
                 choice=true
             fi
         fi
     fi
     persist_fail2ban_preference "$choice" || return 1
     if [[ "$choice" == "false" ]]; then
-        echo "IP Limit enforcement is opted out."
+        echo "已选择不启用 IP 限制。"
         return 0
     fi
     if command -v fail2ban-client > /dev/null 2>&1 && iplimit_jail_configured; then
@@ -2594,7 +2594,7 @@ start_iplimit_jail() {
 apply_iplimit_preference() {
     local choice="$1"
     persist_fail2ban_preference "$choice" || {
-        LOGE "Could not save the IP Limit preference."
+        LOGE "无法保存 IP 限制偏好设置。"
         return 1
     }
     export XUI_ENABLE_FAIL2BAN="$choice"
@@ -2604,7 +2604,7 @@ install_iplimit() {
     if apply_iplimit_preference true && setup_fail2ban_iplimit; then
         if check_status; then restart 0; fi
     else
-        LOGE "IP Limit setup did not finish."
+        LOGE "IP 限制设置未完成。"
     fi
     before_show_menu
 }
