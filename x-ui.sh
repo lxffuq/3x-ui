@@ -2737,7 +2737,7 @@ ensure_iplimit_ban_tools() {
         alpine) apk add iptables ;;
     esac
     if ! iplimit_ban_tools_present; then
-        LOGE "IP Limit bans need iptables and ip6tables, which could not be installed."
+        LOGE "IP Limit 封禁需要 iptables 与 ip6tables，未能安装。"
         return 1
     fi
     # Bans recorded while the tools were missing get their rules when the jail restarts.
