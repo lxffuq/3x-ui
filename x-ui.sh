@@ -1447,7 +1447,7 @@ install_acme() {
 
     curl -s https://get.acme.sh | sh
     if [ $? -ne 0 ]; then
-        LOGE "acme.sh Install failed."
+        LOGE "acme.sh 安装失败。"
         return 1
     else
         LOGI "acme.sh 安装成功。"
@@ -2269,11 +2269,11 @@ run_librespeed() {
     local action launch=0
 
     if [ "$(id -u)" -ne 0 ]; then # block launch as root
-        echo -e "${red}Run as root (needed for install and user management).${nc}"
+        echo -e "${red}请以 root 身份运行（安装与用户管理需要 root 权限）。${nc}"
         return 1
     fi
 
-    echo -e "${yellow}What do you want to do?\n1) Use\n2) Install/Update\n3) Delete${nc}" # Menu section
+    echo -e "${yellow}您想做什么？\n1) 使用\n2) 安装/更新\n3) 删除${nc}" # Menu section
     read -rp ": " action 
 
     case "$action" in #Launch
@@ -2281,18 +2281,18 @@ run_librespeed() {
             if [ -x "$ls_bin" ]; then
                 launch=1
             else
-                echo -e "${red}LibreSpeed is not installed!${nc}"
+                echo -e "${red}LibreSpeed 未安装！${nc}"
                 return 1
             fi
             ;;
 
         2)
-            echo -e "${yellow}Installing/Updating LibreSpeed...${nc}"
+            echo -e "${yellow}正在安装/更新 LibreSpeed...${nc}"
             (
                 set -euo pipefail
 
                 for dep in curl jq tar sha256sum install awk; do
-                    command -v "$dep" &>/dev/null || { echo -e "${red}Missing dependency: $dep${nc}"; exit 1; }
+                    command -v "$dep" &>/dev/null || { echo -e "${red}缺少依赖：$dep${nc}"; exit 1; }
                 done
 
                 # Architecture detection
@@ -2303,7 +2303,7 @@ run_librespeed() {
                     armv7l|armv8l)  arch=armv7 ;;
                     armv6l)         arch=armv6 ;;
                     i386|i686)      arch=386 ;;
-                    *) echo -e "${red}Unsupported architecture: $(uname -m)${nc}"; exit 1 ;;
+                    *) echo -e "${red}不支持的架构：$(uname -m)${nc}"; exit 1 ;;
                 esac
 
                 local tmp release_json version asset url sums_url expected actual
@@ -2316,9 +2316,9 @@ run_librespeed() {
                 asset="librespeed-cli_${version}_linux_${arch}.tar.gz"
 
                 url=$(jq -r --arg n "$asset" '.assets[] | select(.name==$n) | .browser_download_url' <<<"$release_json")
-                [ -n "$url" ] || { echo -e "${red}No release asset named $asset${nc}"; exit 1; }
+                [ -n "$url" ] || { echo -e "${red}未找到名为 $asset 的发版文件${nc}"; exit 1; }
 
-                echo -e "${yellow}Downloading $asset...${nc}"
+                echo -e "${yellow}正在下载 $asset...${nc}"
                 curl "${curl_opts[@]}" -o "$tmp/$asset" "$url"
 
                 # checking hashsum, but it'll stil empty for else function 
@@ -2330,14 +2330,14 @@ run_librespeed() {
                     expected=$(jq -r --arg n "$asset" '.assets[] | select(.name==$n) | .digest // empty' <<<"$release_json")
                     expected=${expected#sha256:}
                 fi
-                [ -n "$expected" ] || { echo -e "${red}No checksum available, aborting.${nc}"; exit 1; }
+                [ -n "$expected" ] || { echo -e "${red}无校验和可用，正在中止。${nc}"; exit 1; }
 
                 actual=$(sha256sum "$tmp/$asset" | awk '{print $1}')
                 if [ "$actual" != "$expected" ]; then
-                    echo -e "${red}Checksum mismatch!\n expected: $expected\n actual:   $actual${nc}" #something is wrong with hashsum
+                    echo -e "${red}校验和不匹配！\n 预期：$expected\n 实际：$actual${nc}" #something is wrong with hashsum
                     exit 1
                 fi
-                echo -e "${green}Checksum OK.${nc}" # all good with hashsum
+                echo -e "${green}校验和正确。${nc}" # all good with hashsum
 
                 # Extract only the binary; install root-owned so the service user can't modify it
                 tar -xzf "$tmp/$asset" -C "$tmp" librespeed-cli
@@ -2350,11 +2350,11 @@ run_librespeed() {
         3)
             rm -f "$ls_bin" /usr/bin/librespeed-cli # Deleting librespeed-cli
             id -u "$ls_user" &>/dev/null && userdel "$ls_user"
-            echo -e "${green}LibreSpeed was deleted!${nc}" 
+            echo -e "${green}LibreSpeed 已删除！${nc}" 
             ;;
 
         *)
-            echo -e "${red}Invalid option.${nc}"
+            echo -e "${red}无效选项。${nc}"
             return 1
             ;;
     esac
@@ -2364,9 +2364,9 @@ run_librespeed() {
         if ! id -u "$ls_user" &>/dev/null; then
             useradd --system --no-create-home --home-dir /nonexistent \
                     --shell "$(command -v nologin || echo /usr/sbin/nologin)" "$ls_user" \
-                || { echo -e "${red}Could not create user $ls_user${nc}"; return 1; }
+                || { echo -e "${red}无法创建用户 $ls_user${nc}"; return 1; }
         fi
-        echo -e "${green}Starting LibreSpeed...${nc}"
+        echo -e "${green}正在启动 LibreSpeed...${nc}"
         runuser -u "$ls_user" -- env -i HOME=/nonexistent PATH=/usr/bin:/bin "$ls_bin"
     fi
 }
