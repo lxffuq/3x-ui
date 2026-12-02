@@ -83,12 +83,6 @@ To install a specific version, append its tag (e.g. `v3.7.0`):
 bash <(curl -Ls https://raw.githubusercontent.com/lxffuq/3x-ui/master/install.sh) v3.7.0
 ```
 
-To install the rolling **dev** build (latest per-commit pre-release from `main`, not a stable release), pass `dev-latest`:
-
-```bash
-bash <(curl -Ls https://raw.githubusercontent.com/lxffuq/3x-ui/master/install.sh) dev-latest
-```
-
 During installation a random username, password, and access path are generated. After installation, run `x-ui` to open the management menu, where you can start/stop the service, view or reset your login credentials, manage SSL certificates, and more.
 
 Every release asset is published with a `.sha256` sum next to it. Both `install.sh` and the updater verify the archive against that sum and abort on a mismatch.
