@@ -172,7 +172,6 @@ config_after_update() {
 
     echo -e "${yellow}x-ui 设置：${plain}"
     ${xui_folder}/x-ui setting -show true
-    ${xui_folder}/x-ui migrate
 
     # Properly detect empty cert by checking if cert: line exists and has content after it
     local existing_cert=$(${xui_folder}/x-ui setting -getCert true 2> /dev/null | grep 'cert:' | awk -F': ' '{print $2}' | tr -d '[:space:]')
@@ -578,12 +577,12 @@ update_x-ui() {
 
     if [[ -e ${xui_folder}/ ]]; then
         echo -e "${green}正在停止 x-ui...${plain}"
+        # Keep the stopped, disabled unit in place so an update can be retried
+        # if migration fails before the replacement unit is installed.
         if [[ $release == "alpine" ]]; then
             if [ -f "/etc/init.d/x-ui" ]; then
                 rc-service x-ui stop > /dev/null 2>&1
                 rc-update del x-ui > /dev/null 2>&1
-                echo -e "${green}正在删除旧版服务单元...${plain}"
-                rm -f /etc/init.d/x-ui > /dev/null 2>&1
             else
                 rm x-ui-linux-$(arch).tar.gz -f > /dev/null 2>&1
                 _fail "错误：x-ui 服务单元未安装。"
@@ -592,9 +591,6 @@ update_x-ui() {
             if [ -f "${xui_service}/x-ui.service" ]; then
                 systemctl stop x-ui > /dev/null 2>&1
                 systemctl disable x-ui > /dev/null 2>&1
-                echo -e "${green}正在删除旧版 systemd 单元...${plain}"
-                rm ${xui_service}/x-ui.service -f > /dev/null 2>&1
-                systemctl daemon-reload > /dev/null 2>&1
             else
                 rm x-ui-linux-$(arch).tar.gz -f > /dev/null 2>&1
                 _fail "错误：x-ui systemd 单元未安装。"
@@ -608,10 +604,12 @@ update_x-ui() {
         pkill -f 'tuic-server.*-c .*bin/tuic/tuic_[0-9]+\.json' > /dev/null 2>&1 || true
         echo -e "${green}正在删除旧版 x-ui...${plain}"
         rm ${xui_folder} -f > /dev/null 2>&1
-        rm ${xui_folder}/x-ui.service -f > /dev/null 2>&1
-        rm ${xui_folder}/x-ui.service.debian -f > /dev/null 2>&1
-        rm ${xui_folder}/x-ui.service.arch -f > /dev/null 2>&1
-        rm ${xui_folder}/x-ui.service.rhel -f > /dev/null 2>&1
+        local template
+        for template in x-ui.service x-ui.service.debian x-ui.service.arch x-ui.service.rhel; do
+            if [[ ! "${xui_folder}/${template}" -ef "${xui_service}/x-ui.service" ]]; then
+                rm -f "${xui_folder}/${template}" > /dev/null 2>&1
+            fi
+        done
         rm ${xui_folder}/x-ui -f > /dev/null 2>&1
         rm ${xui_folder}/x-ui.sh -f > /dev/null 2>&1
         echo -e "${green}正在删除旧版 mtg...${plain}"
@@ -692,10 +690,14 @@ update_x-ui() {
         chmod 640 ${xui_folder}/bin/config.json > /dev/null 2>&1
     fi
 
-    # Finish the schema/data migrations before the service starts, so the service and
-    # config_after_update's CLI calls never run them on the same database at once (#6728).
+    # Finish the schema/data migrations before the service starts.
     echo -e "${green}正在迁移数据库...${plain}"
-    "${xui_folder}/x-ui" migrate
+    if ! "${xui_folder}/x-ui" migrate; then
+        if [[ $release == "alpine" ]]; then
+            rm -f "${xui_rc_temp}"
+        fi
+        _fail "错误：数据库迁移失败；x-ui 未启动。请修复迁移错误后重新运行更新。"
+    fi
     setup_fail2ban
 
     if [[ $release == "alpine" ]]; then

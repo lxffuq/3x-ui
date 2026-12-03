@@ -1473,8 +1473,6 @@ EOF
             echo -e "${green}SSL 证书已配置，无需操作。${plain}"
         fi
     fi
-
-    ${xui_folder}/x-ui migrate
 }
 
 xui_env_file_path() {
@@ -1964,6 +1962,10 @@ install_x-ui() {
     chmod +x /usr/bin/x-ui
     mkdir -p /var/log/x-ui
     config_after_install
+    if ! "${xui_folder}/x-ui" migrate; then
+        echo -e "${red}ERROR: Database migration failed; stopping installation.${plain}" >&2
+        exit 1
+    fi
     setup_fail2ban "$fail2ban_mode"
 
     # Etckeeper compatibility
