@@ -1963,7 +1963,7 @@ install_x-ui() {
     mkdir -p /var/log/x-ui
     config_after_install
     if ! "${xui_folder}/x-ui" migrate; then
-        echo -e "${red}ERROR: Database migration failed; stopping installation.${plain}" >&2
+        echo -e "${red}错误：数据库迁移失败；停止安装。${plain}" >&2
         exit 1
     fi
     setup_fail2ban "$fail2ban_mode"
