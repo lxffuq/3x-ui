@@ -306,7 +306,7 @@ mkdir -p -- "$state/pending/live"
 touch "$state/pending/live-changing"
 cp -- "$TEMP/old.pem" "$state/pending/live/fullchain.pem"
 reject "$runner"
-grep -q 'Invalid IP certificate generation journal' "$TEMP/rejected" || fail 'malformed journal was not diagnosed'
+grep -q 'IP 证书生成日志无效' "$TEMP/rejected" || fail 'malformed journal was not diagnosed'
 if ! live_is new || [[ ! -L "$cert_dir/fullchain.pem" || ! -L "$cert_dir/privkey.pem" ]]; then
     fail 'malformed journal changed the committed aliases'
 fi
