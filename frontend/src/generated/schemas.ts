@@ -59,6 +59,10 @@ export const SCHEMAS: Record<string, unknown> = {
       "happLinkEnable": {
         "type": "boolean"
       },
+      "inboundListOrder": {
+        "example": "id",
+        "type": "string"
+      },
       "ipLimitAllowlist": {
         "type": "string"
       },
@@ -689,6 +693,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "externalTrafficInformInterval",
       "externalTrafficInformURI",
       "happLinkEnable",
+      "inboundListOrder",
       "ipLimitAllowlist",
       "ldapAutoCreate",
       "ldapAutoDelete",
@@ -965,6 +970,10 @@ export const SCHEMAS: Record<string, unknown> = {
       },
       "hasWechatWebhookURL": {
         "type": "boolean"
+      },
+      "inboundListOrder": {
+        "example": "id",
+        "type": "string"
       },
       "ipLimitAllowlist": {
         "type": "string"
@@ -1606,6 +1615,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "hasWarpSecret",
       "hasWechatToken",
       "hasWechatWebhookURL",
+      "inboundListOrder",
       "ipLimitAllowlist",
       "ldapAutoCreate",
       "ldapAutoDelete",
@@ -2080,6 +2090,12 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": 2,
         "type": "integer"
       },
+      "deleteOutcome": {
+        "type": "string"
+      },
+      "deletePendingReason": {
+        "type": "string"
+      },
       "externalLinks": {
         "allOf": [
           {
@@ -2104,6 +2120,10 @@ export const SCHEMAS: Record<string, unknown> = {
           "$ref": "#/components/schemas/BulkAdjustReport"
         },
         "type": "array"
+      },
+      "skippedCount": {
+        "example": 0,
+        "type": "integer"
       }
     },
     "required": [
@@ -2119,6 +2139,12 @@ export const SCHEMAS: Record<string, unknown> = {
           "type": "string"
         },
         "type": "array"
+      },
+      "deleteOutcome": {
+        "type": "string"
+      },
+      "deletePendingReason": {
+        "type": "string"
       },
       "errors": {
         "items": {
@@ -2171,6 +2197,12 @@ export const SCHEMAS: Record<string, unknown> = {
       "created": {
         "type": "integer"
       },
+      "deleteOutcome": {
+        "type": "string"
+      },
+      "deletePendingReason": {
+        "type": "string"
+      },
       "nodePending": {
         "example": true,
         "type": "boolean"
@@ -2211,6 +2243,12 @@ export const SCHEMAS: Record<string, unknown> = {
   "BulkDeleteResult": {
     "description": "BulkDeleteResult mirrors BulkAdjustResult: total deleted plus per-email\nskip reasons when an email could not be processed.",
     "properties": {
+      "deleteOutcome": {
+        "type": "string"
+      },
+      "deletePendingReason": {
+        "type": "string"
+      },
       "deleted": {
         "type": "integer"
       },
@@ -2229,6 +2267,10 @@ export const SCHEMAS: Record<string, unknown> = {
           "$ref": "#/components/schemas/BulkDeleteReport"
         },
         "type": "array"
+      },
+      "skippedCount": {
+        "example": 0,
+        "type": "integer"
       }
     },
     "required": [
@@ -2239,6 +2281,12 @@ export const SCHEMAS: Record<string, unknown> = {
   "BulkDetachResult": {
     "description": "BulkDetachResult reports the outcome of a bulk detach across target inbounds.",
     "properties": {
+      "deleteOutcome": {
+        "type": "string"
+      },
+      "deletePendingReason": {
+        "type": "string"
+      },
       "detached": {
         "items": {
           "type": "string"
@@ -2316,6 +2364,12 @@ export const SCHEMAS: Record<string, unknown> = {
     "properties": {
       "changed": {
         "type": "integer"
+      },
+      "deleteOutcome": {
+        "type": "string"
+      },
+      "deletePendingReason": {
+        "type": "string"
       },
       "nodePending": {
         "example": true,
@@ -2650,6 +2704,12 @@ export const SCHEMAS: Record<string, unknown> = {
   },
   "ClientNodeApplyResponse": {
     "properties": {
+      "deleteOutcome": {
+        "type": "string"
+      },
+      "deletePendingReason": {
+        "type": "string"
+      },
       "nodePending": {
         "example": true,
         "type": "boolean"
@@ -3398,6 +3458,124 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
+  "DetachCandidate": {
+    "properties": {
+      "comment": {
+        "type": "string"
+      },
+      "email": {
+        "type": "string"
+      },
+      "enable": {
+        "type": "boolean"
+      },
+      "id": {
+        "type": "integer"
+      },
+      "inScope": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "comment",
+      "email",
+      "enable",
+      "id",
+      "inScope"
+    ],
+    "type": "object"
+  },
+  "DetachCandidatePage": {
+    "properties": {
+      "attached": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "items": {
+        "items": {
+          "$ref": "#/components/schemas/DetachCandidate"
+        },
+        "type": "array"
+      },
+      "total": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "attached",
+      "items",
+      "total"
+    ],
+    "type": "object"
+  },
+  "DetachJobStatus": {
+    "properties": {
+      "error": {
+        "type": "string"
+      },
+      "processed": {
+        "type": "integer"
+      },
+      "result": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DetachSelectionResult"
+          }
+        ],
+        "nullable": true
+      },
+      "running": {
+        "type": "boolean"
+      },
+      "total": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "processed",
+      "running",
+      "total"
+    ],
+    "type": "object"
+  },
+  "DetachScopeSummary": {
+    "properties": {
+      "scopeToken": {
+        "type": "string"
+      },
+      "total": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "scopeToken",
+      "total"
+    ],
+    "type": "object"
+  },
+  "DetachSelectionResult": {
+    "properties": {
+      "detached": {
+        "type": "integer"
+      },
+      "errors": {
+        "type": "integer"
+      },
+      "nodePending": {
+        "type": "boolean"
+      },
+      "skipped": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "detached",
+      "errors",
+      "skipped"
+    ],
+    "type": "object"
+  },
   "ExternalLinkInput": {
     "description": "ExternalLinkInput is one row from the client form's Links tab.",
     "properties": {
@@ -3595,6 +3773,104 @@ export const SCHEMAS: Record<string, unknown> = {
     "required": [
       "reason",
       "token"
+    ],
+    "type": "object"
+  },
+  "GroupClientPage": {
+    "properties": {
+      "items": {
+        "items": {
+          "$ref": "#/components/schemas/GroupClientRow"
+        },
+        "type": "array"
+      },
+      "maxId": {
+        "type": "integer"
+      },
+      "scopeToken": {
+        "type": "string"
+      },
+      "total": {
+        "example": 120,
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "items",
+      "total"
+    ],
+    "type": "object"
+  },
+  "GroupClientRow": {
+    "properties": {
+      "comment": {
+        "example": "Example client",
+        "type": "string"
+      },
+      "email": {
+        "example": "alice",
+        "type": "string"
+      },
+      "enable": {
+        "example": true,
+        "type": "boolean"
+      },
+      "group": {
+        "example": "staff",
+        "type": "string"
+      },
+      "id": {
+        "example": 1,
+        "type": "integer"
+      },
+      "inScope": {
+        "example": true,
+        "type": "boolean"
+      },
+      "subId": {
+        "example": "example-sub-id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "comment",
+      "email",
+      "enable",
+      "group",
+      "id",
+      "inScope",
+      "subId"
+    ],
+    "type": "object"
+  },
+  "GroupClientSelection": {
+    "properties": {
+      "clientIds": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "excludedClientIds": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "mode": {
+        "example": "allMatching",
+        "type": "string"
+      },
+      "scopeToken": {
+        "type": "string"
+      },
+      "search": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "mode"
     ],
     "type": "object"
   },
@@ -4315,6 +4591,98 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
+  "InboundMovePreview": {
+    "properties": {
+      "clientCount": {
+        "example": 80,
+        "type": "integer"
+      },
+      "inboundId": {
+        "example": 42,
+        "type": "integer"
+      },
+      "port": {
+        "example": 443,
+        "type": "integer"
+      },
+      "snapshotDigest": {
+        "type": "string"
+      },
+      "sourceAddress": {
+        "example": "192.0.2.1",
+        "type": "string"
+      },
+      "sourceName": {
+        "example": "Master",
+        "type": "string"
+      },
+      "sourceNodeId": {
+        "example": 0,
+        "type": "integer"
+      },
+      "targetAddress": {
+        "example": "192.0.2.2",
+        "type": "string"
+      },
+      "targetName": {
+        "example": "Edge",
+        "type": "string"
+      },
+      "targetNodeId": {
+        "example": 2,
+        "type": "integer"
+      },
+      "wasEnabled": {
+        "example": true,
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "clientCount",
+      "inboundId",
+      "port",
+      "snapshotDigest",
+      "sourceAddress",
+      "sourceName",
+      "sourceNodeId",
+      "targetAddress",
+      "targetName",
+      "targetNodeId",
+      "wasEnabled"
+    ],
+    "type": "object"
+  },
+  "InboundMoveStatus": {
+    "properties": {
+      "inboundId": {
+        "type": "integer"
+      },
+      "operationId": {
+        "type": "string"
+      },
+      "phase": {
+        "type": "string"
+      },
+      "sourceNodeId": {
+        "type": "integer"
+      },
+      "step": {
+        "type": "string"
+      },
+      "targetNodeId": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "inboundId",
+      "operationId",
+      "phase",
+      "sourceNodeId",
+      "step",
+      "targetNodeId"
+    ],
+    "type": "object"
+  },
   "InboundOption": {
     "properties": {
       "awgServer": {
@@ -4391,6 +4759,10 @@ export const SCHEMAS: Record<string, unknown> = {
           }
         ],
         "nullable": true
+      },
+      "wgClientAllowedIPs": {
+        "description": "WgClientAllowedIPs is the exported .conf's [Peer] AllowedIPs (#7343).",
+        "type": "string"
       },
       "wgDns": {
         "type": "string"
@@ -4963,6 +5335,10 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": 8,
         "type": "integer"
       },
+      "onlineComplete": {
+        "nullable": true,
+        "type": "boolean"
+      },
       "onlineCount": {
         "example": 20,
         "type": "integer"
@@ -5121,6 +5497,38 @@ export const SCHEMAS: Record<string, unknown> = {
       "remark",
       "scheme",
       "tlsVerifyMode"
+    ],
+    "type": "object"
+  },
+  "NodeOnlineObservation": {
+    "description": "NodeOnlineObservation is for display only. It carries no live identities.",
+    "properties": {
+      "failure": {
+        "example": "fetch",
+        "type": "string"
+      },
+      "observedAt": {
+        "example": 1735689600000,
+        "format": "int64",
+        "type": "integer"
+      },
+      "status": {
+        "example": "fresh",
+        "type": "string"
+      },
+      "synced": {
+        "example": 5,
+        "type": "integer"
+      },
+      "total": {
+        "example": 9,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "status",
+      "synced",
+      "total"
     ],
     "type": "object"
   },
@@ -5490,6 +5898,14 @@ export const SCHEMAS: Record<string, unknown> = {
       "onlineCount": {
         "example": 5,
         "type": "integer"
+      },
+      "onlineObservation": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/NodeOnlineObservation"
+          }
+        ],
+        "nullable": true
       },
       "onlineTotalCount": {
         "example": 9,
@@ -6138,6 +6554,10 @@ export const SCHEMAS: Record<string, unknown> = {
   "ServerSettings": {
     "description": "ServerSettings is the \"server\" block of an AmneziaWG inbound's Settings\nJSON: the interface-level configuration shared by every client/peer. The\nlisten port is deliberately not duplicated here — it lives on the inbound\nrow itself (Inbound.Port), like every other protocol.",
     "properties": {
+      "clientAllowedIPs": {
+        "description": "ClientAllowedIPs is the export-only [Peer] AllowedIPs of client configs\n(#7072); blank keeps the full tunnel. Never touches server-side peers.",
+        "type": "string"
+      },
       "contentPaddingAddition": {
         "type": "string"
       },

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/amneziawgkern"
@@ -137,6 +138,7 @@ type Server struct {
 
 	bus                  *eventbus.Bus
 	cron                 *cron.Cron
+	cronGuard            *cronClockGuard
 	nodeTrafficJob       *job.NodeTrafficSyncJob
 	discordNotifyEntryID cron.EntryID
 	wechatNotifyEntryID  cron.EntryID
@@ -165,6 +167,17 @@ func NewServer(subLinkProvider service.SubLinkProvider) *Server {
 
 // initRouter initializes Gin, registers middleware, templates, static
 // assets, controllers and returns the configured engine.
+func gateDatabaseJob(next cron.Job) cron.Job {
+	return cron.FuncJob(func() {
+		end, ok := service.BeginDatabaseWork()
+		if !ok {
+			return
+		}
+		defer end()
+		next.Run()
+	})
+}
+
 func (s *Server) initRouter() (*gin.Engine, error) {
 	if config.IsDebug() {
 		gin.SetMode(gin.DebugMode)
@@ -178,6 +191,7 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	directHTTPS := s.settingService.DirectHTTPSConfigured()
 	sendHSTS := directHTTPS && !config.IsSkipHSTS()
 	engine.Use(middleware.SecurityHeadersMiddleware(sendHSTS))
+	engine.Use(middleware.DatabaseWork(service.BeginDatabaseWork))
 
 	// Cap request bodies on state-changing requests so a stolen session/API
 	// token or a buggy client can't force large allocations or long DB
@@ -350,16 +364,16 @@ func (s *Server) startTask(restartXray bool, loc *time.Location) {
 	// Reconcile mtproto (mtg) sidecars and scrape their traffic
 	mtJob := job.NewMtprotoJob()
 	_, _ = s.cron.AddJob(cadenceMtproto, mtJob)
-	go mtJob.Run()
+	go gateDatabaseJob(mtJob).Run()
 
 	// Reconcile embedded AmneziaWG interfaces; traffic rides Xray's own stats
 	awgJob := job.NewAmneziaWGJob()
 	_, _ = s.cron.AddJob(cadenceAmneziaWG, awgJob)
-	go awgJob.Run()
+	go gateDatabaseJob(awgJob).Run()
 
 	tuicJob := job.NewTuicJob()
 	_, _ = s.cron.AddJob(cadenceTuic, tuicJob)
-	go tuicJob.Run()
+	go gateDatabaseJob(tuicJob).Run()
 
 	// check client ips from log file every 10 sec
 	_, _ = s.cron.AddJob(cadenceClientIPScan, job.NewCheckClientIpJob())
@@ -369,6 +383,16 @@ func (s *Server) startTask(restartXray bool, loc *time.Location) {
 
 	s.nodeTrafficJob = job.NewNodeTrafficSyncJob()
 	_, _ = s.cron.AddJob(cadenceNodeTraffic, s.nodeTrafficJob)
+	var moveRunning atomic.Bool
+	_, _ = s.cron.AddFunc("@every 2s", func() {
+		if !moveRunning.CompareAndSwap(false, true) {
+			return
+		}
+		defer moveRunning.Store(false)
+		if err := service.RunOneDisabledInboundMove(s.ctx); err != nil && s.ctx.Err() == nil {
+			logger.Warning("Inbound move paused:", err)
+		}
+	})
 
 	// Outbound subscription auto-refresh (respects per-sub updateInterval)
 	_, _ = s.cron.AddJob(cadenceOutboundSub, job.NewOutboundSubscriptionJob())
@@ -379,7 +403,7 @@ func (s *Server) startTask(restartXray bool, loc *time.Location) {
 	// latency-sensitive subscription request path.
 	remoteRoutingJob := job.NewRemoteRoutingJob()
 	_, _ = s.cron.AddJob(cadenceRemoteRouting, remoteRoutingJob)
-	common.GoRecover("remote-routing-warm", remoteRoutingJob.Run)
+	common.GoRecover("remote-routing-warm", gateDatabaseJob(remoteRoutingJob).Run)
 
 	// check client ips from log file every day
 	_, _ = s.cron.AddJob("@daily", job.NewClearLogsJob())
@@ -561,9 +585,11 @@ func (s *Server) start(restartXray bool, startTgBot bool) (err error) {
 		cron.WithChain(
 			cron.SkipIfStillRunning(cron.DiscardLogger),
 			cron.Recover(cron.PrintfLogger(cronPanicLogger{})),
+			gateDatabaseJob,
 		),
 	)
 	s.cron.Start()
+	s.cronGuard = startCronClockGuard(s.ctx, s.cron)
 
 	// Wire the inbound-runtime manager once so InboundService can route
 	// add/update/delete to either the local xray or a remote node panel.
@@ -814,7 +840,12 @@ func (s *Server) stop(ctx context.Context, stopXray bool, stopTgBot bool) error 
 			return fmt.Errorf("drain old panel HTTP requests: %w", err1)
 		}
 	}
-	if s.cron != nil {
+	if s.cronGuard != nil {
+		_ = runPanelStopPhase("cron drain", func() error {
+			s.cronGuard.stop()
+			return nil
+		})
+	} else if s.cron != nil {
 		_ = runPanelStopPhase("cron drain", func() error {
 			<-s.cron.Stop().Done()
 			return nil

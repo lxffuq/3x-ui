@@ -83,6 +83,7 @@ func run(root, outDir string) error {
 			StructAllow: setOf(
 				"ClientTraffic",
 				"Traffic",
+				"NodeOnlineObservation",
 			),
 		},
 		{
@@ -104,6 +105,8 @@ func run(root, outDir string) error {
 			Path: resolveRel(root, "internal/web/service"),
 			StructAllow: setOf(
 				"InboundOption",
+				"InboundMovePreview",
+				"InboundMoveStatus",
 				"InboundInfoPage",
 				"NetworkInterfaceOption",
 				"NetworkInterfacesResponse",
@@ -119,7 +122,16 @@ func run(root, outDir string) error {
 				"ClientEmailSuggestions",
 				"AttachCandidate",
 				"AttachCandidatePage",
+				"GroupClientPage",
+				"GroupClientRow",
+				"GroupClientSelection",
+				"BulkDeleteResult",
+				"BulkDeleteReport",
 				"AttachSelectionResult",
+				"DetachCandidate",
+				"DetachCandidatePage",
+				"DetachScopeSummary",
+				"DetachSelectionResult",
 				"BulkAdjustResult",
 				"BulkAdjustReport",
 				"BulkAttachResult",
@@ -165,7 +177,7 @@ func run(root, outDir string) error {
 		},
 		{
 			Path:        resolveRel(root, "internal/web/controller"),
-			StructAllow: setOf("TgBotCapabilities", "AttachJobStatus"),
+			StructAllow: setOf("TgBotCapabilities", "AttachJobStatus", "DetachJobStatus"),
 		},
 		{
 			Path:        resolveRel(root, "internal/amneziawg"),
