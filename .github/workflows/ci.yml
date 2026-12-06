@@ -331,6 +331,16 @@ jobs:
             exit 1
           fi
 
+      - name: PostgreSQL serving snapshot and independent presence regressions
+        run: |
+          set -o pipefail
+          tests=(TestServingSnapshotMembershipTokensAndFallback TestNodePresenceFencesAndCoverage TestNodePresenceSurvivesPostgresAccountingFailure)
+          pattern=$(IFS='|'; echo "${tests[*]}")
+          go test ./internal/web/service -run "^($pattern)$" -count=1 -v | tee /tmp/postgres-serving-presence.log
+          for test in "${tests[@]}"; do
+            grep -q -- "^--- PASS: $test " /tmp/postgres-serving-presence.log
+          done
+
       - name: PostgreSQL shared-client snapshot cache regressions
         run: |
           set -o pipefail
@@ -404,10 +414,10 @@ jobs:
       - name: PostgreSQL node merge contention
         run: |
           set -o pipefail
-          go test ./internal/web/service -run '^TestNodeMerge(LetsSubscriptionTouchDuringClientReconciliationPostgres|BatchesBaselinesForActiveClients)$' -count=1 -v | tee /tmp/postgres-node-merge-contention.log
+          go test ./internal/web/service -run '^Test(NodeMerge(LetsSubscriptionTouchDuringClientReconciliationPostgres|BatchesBaselinesForActiveClients)|NodeAccounting(SubscriptionConflictRecovery|MergeRetryPostgres|RetryRevalidatesScopePostgres|AmbiguousCommitPostgres)|SubscriptionFetch(SharesAccountingWriterPostgres|DelayedIdentityAndDrain))$' -count=1 -v | tee /tmp/postgres-node-merge-contention.log
           passed=$(grep -c -- '^--- PASS' /tmp/postgres-node-merge-contention.log || true)
-          if [ "$passed" -ne 2 ]; then
-            echo "expected both PostgreSQL node merge contention tests to pass, got $passed" >&2
+          if [ "$passed" -ne 8 ]; then
+            echo "expected all eight PostgreSQL node merge contention tests to pass, got $passed" >&2
             exit 1
           fi
 
@@ -451,10 +461,10 @@ jobs:
       - name: PostgreSQL subscription Host tests
         run: |
           set -o pipefail
-          go test ./internal/sub -run '^TestSubHosts_Postgres$' -count=1 -v | tee /tmp/postgres-hosts.log
+          go test ./internal/sub -run '^(TestSubHosts_Postgres|TestRecordSubscriptionFetch)$' -count=1 -v | tee /tmp/postgres-hosts.log
           passed=$(grep -c -- '^--- PASS' /tmp/postgres-hosts.log || true)
-          if [ "$passed" -ne 1 ]; then
-            echo "expected passing PostgreSQL Host coverage, got $passed" >&2
+          if [ "$passed" -ne 2 ]; then
+            echo "expected passing PostgreSQL Host and timestamp coverage, got $passed" >&2
             exit 1
           fi
 
@@ -512,6 +522,15 @@ jobs:
           set -o pipefail
           go test ./internal/database -run '^TestMigrateData_InboundMoveReservationsRoundTrip$' -count=1 -v | tee /tmp/postgres-inbound-move-migration.log
           grep -q '^--- PASS: TestMigrateData_InboundMoveReservationsRoundTrip ' /tmp/postgres-inbound-move-migration.log
+      - name: PostgreSQL sequence resync regressions
+        run: |
+          set -o pipefail
+          go test ./internal/database -run '^TestResyncPostgresSequences_NeverRewindsAndPreservesEmptyStart$' -count=1 -v | tee /tmp/postgres-sequence-resync.log
+          grep -q -- '^--- PASS: TestResyncPostgresSequences_NeverRewindsAndPreservesEmptyStart ' /tmp/postgres-sequence-resync.log
+          grep -q -- '^    --- PASS: TestResyncPostgresSequences_NeverRewindsAndPreservesEmptyStart/restricted_grants ' /tmp/postgres-sequence-resync.log
+          grep -q -- '^        --- PASS: TestResyncPostgresSequences_NeverRewindsAndPreservesEmptyStart/restricted_grants/update_only_no_select_or_usage ' /tmp/postgres-sequence-resync.log
+          grep -q -- '^        --- PASS: TestResyncPostgresSequences_NeverRewindsAndPreservesEmptyStart/restricted_grants/update_and_usage_no_select ' /tmp/postgres-sequence-resync.log
+          grep -q -- '^        --- PASS: TestResyncPostgresSequences_NeverRewindsAndPreservesEmptyStart/restricted_grants/select_only_no_update ' /tmp/postgres-sequence-resync.log
       - name: SQLite import host settings
         run: |
           set -o pipefail

@@ -671,8 +671,8 @@ func (s *InboundService) GetClients(inbound *model.Inbound) ([]model.Client, err
 // GetClientsBySubId returns the inbound's clients with the given subscription
 // id, resolved from the normalized clients tables (the same source the running
 // Xray users are built from) instead of parsing the settings JSON blob.
-func (s *InboundService) GetClientsBySubId(inboundId int, subId string) ([]model.Client, error) {
-	return s.clientService.ListForInboundBySubId(nil, inboundId, subId)
+func (s *InboundService) GetClientsBySubId(inboundId int, subId string, observe func(model.Client, SubscriptionFetchIdentity)) ([]model.Client, error) {
+	return s.clientService.ListForInboundBySubId(nil, inboundId, subId, observe)
 }
 
 // ListClientsForInbound returns every client attached to the inbound from the
@@ -1530,46 +1530,12 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 
 	// Secure client ID
 	for _, client := range clients {
-		switch inbound.Protocol {
-		case "trojan", "masque":
-			if client.Password == "" {
-				return inbound, false, common.NewError("empty client ID")
-			}
-		case "shadowsocks":
-			if client.Email == "" {
-				return inbound, false, common.NewError("empty client ID")
-			}
-		case "hysteria":
-			if client.Auth == "" {
-				return inbound, false, common.NewError("empty client ID")
-			}
-		case "wireguard", "amneziawg":
-			if client.PublicKey == "" {
-				return inbound, false, common.NewError("wireguard client requires a key")
-			}
+		if err := validateClientProtocolCredentials(inbound.Protocol, client); err != nil {
+			return inbound, false, err
+		}
+		if inbound.Protocol == model.WireGuard || inbound.Protocol == model.AmneziaWG {
 			if _, err := normalizeWireguardAllowedIPs(client.AllowedIPs); err != nil {
 				return inbound, false, err
-			}
-		case "mtproto":
-			if client.Secret == "" {
-				return inbound, false, common.NewError("mtproto client requires a secret")
-			}
-			if client.AdTag != "" && !model.ValidMtprotoAdTag(client.AdTag) {
-				return inbound, false, common.NewError("mtproto client ad tag must be 32 hex characters")
-			}
-		case "tuic":
-			if client.ID == "" {
-				return inbound, false, common.NewError("empty client ID")
-			}
-			if client.Password == "" {
-				return inbound, false, common.NewError("tuic client requires a password")
-			}
-			if client.Email == "" {
-				return inbound, false, common.NewError("empty client email")
-			}
-		default:
-			if client.ID == "" {
-				return inbound, false, common.NewError("empty client ID")
 			}
 		}
 	}
@@ -1934,6 +1900,25 @@ func (s *InboundService) GetInbound(id int) (*model.Inbound, error) {
 	return inbound, nil
 }
 
+// GetInboundsByIDs loads the requested inbound rows in chunked IN queries.
+func (s *InboundService) GetInboundsByIDs(ids []int) (map[int]*model.Inbound, error) {
+	out := make(map[int]*model.Inbound, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	db := database.GetDB()
+	for _, batch := range chunkInts(uniqueInts(ids), sqlInChunk) {
+		var rows []*model.Inbound
+		if err := db.Model(&model.Inbound{}).Where("id IN ?", batch).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			out[r.Id] = r
+		}
+	}
+	return out, nil
+}
+
 // GetInboundRemarks returns the remarks of the given inbounds keyed by id
 // without loading their settings; ids that do not exist are absent.
 func (s *InboundService) GetInboundRemarks(ids []int) (map[int]string, error) {
@@ -2125,27 +2110,13 @@ func validateUpdatedInboundClients(protocol model.Protocol, clients, existing []
 	}
 	for _, client := range clients {
 		switch protocol {
-		case model.Hysteria:
-			if client.Auth == "" {
-				return common.NewError("empty client ID")
-			}
-		case model.MASQUE:
-			if client.Password == "" {
-				return common.NewError("empty client ID")
+		case model.Hysteria, model.MASQUE, model.TUIC:
+			if err := validateClientProtocolCredentials(protocol, client); err != nil {
+				return err
 			}
 		case model.WireGuard, model.AmneziaWG:
 			if _, err := normalizeWireguardAllowedIPs(client.AllowedIPs); err != nil {
 				return err
-			}
-		case model.TUIC:
-			if client.ID == "" {
-				return common.NewError("empty client ID")
-			}
-			if client.Password == "" {
-				return common.NewError("tuic client requires a password")
-			}
-			if client.Email == "" {
-				return common.NewError("empty client email")
 			}
 		}
 	}
@@ -2508,6 +2479,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	if txErr != nil {
 		return inbound, false, txErr
 	}
+	InvalidateInboundSettingsCache(oldInbound.Id)
 	if postCommitApply != nil {
 		postCommitApply()
 	}
