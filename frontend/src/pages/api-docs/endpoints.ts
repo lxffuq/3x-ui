@@ -397,6 +397,16 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'GET',
+        path: '/panel/api/inbounds/summary',
+        summary:
+          'List inbound counters and compact client counts for the authenticated panel user.',
+        description:
+          'Returns no per-client data. Protocols outside the client badge projection, such as Mixed/SOCKS, do not have meaningful client counts. A null online count indicates unavailable or partial coverage. A node-attributed count is based on a legacy node-wide report. observedAt and optional nextRefreshAt are Unix milliseconds and describe the client expiry thresholds for this observation. Admin and node-admin tokens and panel sessions can access this endpoint.',
+        responseSchema: 'InboundSummaryRow',
+        responseSchemaArray: true,
+      },
+      {
+        method: 'GET',
         path: '/panel/api/inbounds/catalog',
         summary:
           'List inbound metadata for the authenticated user. Returns id, tag, remark, listen, protocol, and port for remote ID lookup and reconciliation.',
@@ -447,6 +457,42 @@ export const sections: readonly Section[] = [
           { name: 'page', in: 'query', type: 'integer', optional: true, defaultValue: 1 },
         ],
         responseSchema: 'InboundInfoPage',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/inbounds/:id/clients',
+        summary: 'Page through an owned inbound’s client badge.',
+        description:
+          'Returns email and comment only, in stored membership order for protocols with client badges. Protocols outside that projection, such as Mixed/SOCKS, return available: false with empty items for every category, including all. Online without coverage also returns available: false. A measured empty page has available: true.\n\n' +
+          'Traffic categories match the summary. For each case-insensitive membership email, the inbound’s own traffic row takes precedence over a linked sibling row, with the highest ID winning ties. Fresh global traffic applies to that row’s exact stored email.\n\n' +
+          'Start on page 1 and send its revision with later pages. If the ordered matching identities change or the requested page is past the end, the response is marked stale and has no items. Restart from page 1 without a revision. Requests that omit the revision read the current page independently. Comments are read live.',
+        params: [
+          { name: 'id', in: 'path', type: 'integer', desc: 'Inbound ID.' },
+          {
+            name: 'category',
+            in: 'query',
+            type: 'string',
+            optional: true,
+            desc: 'all, active, disabled, depleted, expiring, or online.',
+          },
+          { name: 'page', in: 'query', type: 'integer', optional: true, defaultValue: 1 },
+          {
+            name: 'pageSize',
+            in: 'query',
+            type: 'integer',
+            optional: true,
+            defaultValue: 50,
+            desc: 'Maximum 100.',
+          },
+          {
+            name: 'revision',
+            in: 'query',
+            type: 'string',
+            optional: true,
+            desc: 'Opaque revision from page 1 of the same inbound, category, and page size.',
+          },
+        ],
+        responseSchema: 'InboundBadgePage',
       },
       {
         method: 'GET',
@@ -866,6 +912,22 @@ export const sections: readonly Section[] = [
         summary:
           'Reload Xray with the current config. Typically required after structural inbound or routing changes.',
         errorResponse: '{\n  "success": false,\n  "msg": "Xray config is invalid: ..."\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/server/dropDepletedSessions',
+        summary: 'Verify session cutoff for depleted clients on the enrolled receiver.',
+        description:
+          'Available to panel sessions and admin, node-admin and node-sync tokens. The receiver GUID and every email are required. A success acknowledges cutoff for the requested inactive clients. If credentials are still active, retry after reconciliation. Older receivers do not provide this endpoint.',
+        requestSchema: {
+          type: 'object',
+          required: ['guid', 'emails'],
+          properties: {
+            guid: { type: 'string', minLength: 1 },
+            emails: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 } },
+          },
+        },
+        body: JSON.stringify({ guid: 'receiver-panel-guid', emails: ['depleted@example.test'] }),
       },
       {
         method: 'POST',
@@ -2832,6 +2894,28 @@ export const sections: readonly Section[] = [
           },
         ],
         body: '{\n  "jsonrpc": "2.0",\n  "id": 1,\n  "method": "tools/list"\n}',
+        responses: {
+          '200': {
+            description: 'JSON-RPC 2.0 response to the request.',
+            content: { 'application/json': { schema: { type: 'object' } } },
+          },
+          '202': { description: 'Notification accepted. No body.' },
+          '404': {
+            description: 'The MCP server is disabled, or the request carried no credentials.',
+          },
+        },
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/mcp',
+        summary:
+          'Always answers 405 Method Not Allowed. The MCP server is stateless and has no server-to-client event stream; MCP clients probe for one after initialize and take the 405 as "none offered".',
+        responses: {
+          '405': { description: 'No event stream is offered. The Allow header lists POST.' },
+          '404': {
+            description: 'The MCP server is disabled, or the request carried no credentials.',
+          },
+        },
       },
     ],
   },

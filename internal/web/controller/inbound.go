@@ -84,17 +84,39 @@ func (a *InboundController) inboundServiceFor(c *gin.Context) *service.InboundSe
 	return &svc
 }
 
+func writeInboundConfigFailure(c *gin.Context, fromNode bool, err error) {
+	if !fromNode {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	reason := wirecodec.InboundConfigReason(err)
+	c.JSON(http.StatusOK, gin.H{"success": false, "msg": reason.Error(), "obj": nil, "code": reason})
+}
+
+func bindInboundConfig(c *gin.Context, inbound *model.Inbound, fromNode bool) bool {
+	if !fromNode {
+		return middleware.BindAndValidateInto(c, inbound)
+	}
+	if err := middleware.BindAndValidateRequest(c, inbound); err != nil {
+		writeInboundConfigFailure(c, true, wirecodec.InboundValidationFailed)
+		return false
+	}
+	return true
+}
+
 // initRouter initializes the routes for inbound-related operations.
 func (a *InboundController) initRouter(g *gin.RouterGroup) {
 	a.registerMoveRoutes(g)
 	g.GET("/list", a.getInbounds)
 	g.GET("/trafficSnapshot", a.getTrafficSnapshot)
 	g.GET("/list/slim", a.getInboundsSlim)
+	g.GET("/summary", a.getInboundSummaries)
 	g.GET("/options", a.getInboundOptions)
 	g.GET("/catalog", a.getInboundCatalog)
 	g.GET("/allLinks", a.getAllInboundLinks)
 	g.GET("/get/:id", a.getInbound)
 	g.GET("/:id/info", a.getInboundInfo)
+	g.GET("/:id/clients", a.getInboundBadgeClients)
 	g.POST("/:id/guardedRemark", a.reconcileInboundRemark)
 	g.GET(inboundPeerExportRoute, a.exportInboundPeers)
 	g.GET("/:id/fallbacks", a.getFallbacks)
@@ -164,6 +186,17 @@ func (a *InboundController) getInboundsSlim(c *gin.Context) {
 	jsonObj(c, inbounds, nil)
 }
 
+func (a *InboundController) getInboundSummaries(c *gin.Context) {
+	user := session.GetLoginUser(c)
+	if user == nil {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	rows, err := a.inboundService.GetInboundSummaries(c.Request.Context(), user.Id)
+	jsonObj(c, rows, err)
+}
+
 // getAllInboundLinks returns every inbound's share links across all clients,
 // rendered through the same subscription engine the client pages use so the
 // remark template (name-only display part) is applied consistently.
@@ -222,8 +255,9 @@ func (a *InboundController) getInbound(c *gin.Context) {
 
 // addInbound creates a new inbound configuration.
 func (a *InboundController) addInbound(c *gin.Context) {
-	inbound, ok := middleware.BindAndValidate[model.Inbound](c)
-	if !ok {
+	svc := a.inboundServiceFor(c)
+	inbound := &model.Inbound{}
+	if !bindInboundConfig(c, inbound, svc.FromNodeSync) {
 		return
 	}
 	user := session.GetLoginUser(c)
@@ -236,9 +270,9 @@ func (a *InboundController) addInbound(c *gin.Context) {
 		inbound.NodeID = nil
 	}
 
-	inbound, needRestart, err := a.inboundServiceFor(c).AddInbound(inbound)
+	inbound, needRestart, err := svc.AddInbound(inbound)
 	if err != nil {
-		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		writeInboundConfigFailure(c, svc.FromNodeSync, err)
 		return
 	}
 	jsonMsgObj(c, I18nWeb(c, "pages.inbounds.toasts.inboundCreateSuccess"), inbound, nil)
@@ -298,15 +332,20 @@ func (a *InboundController) bulkDelInbounds(c *gin.Context) {
 
 // updateInbound updates an existing inbound configuration.
 func (a *InboundController) updateInbound(c *gin.Context) {
+	svc := a.inboundServiceFor(c)
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
+		if svc.FromNodeSync {
+			writeInboundConfigFailure(c, true, wirecodec.InboundValidationFailed)
+			return
+		}
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.inboundUpdateSuccess"), err)
 		return
 	}
 	inbound := &model.Inbound{
 		Id: id,
 	}
-	if !middleware.BindAndValidateInto(c, inbound) {
+	if !bindInboundConfig(c, inbound, svc.FromNodeSync) {
 		return
 	}
 	// Same NodeID=0 → nil normalisation as addInbound. UpdateInbound
@@ -316,9 +355,9 @@ func (a *InboundController) updateInbound(c *gin.Context) {
 	if inbound.NodeID != nil && *inbound.NodeID == 0 {
 		inbound.NodeID = nil
 	}
-	inbound, needRestart, err := a.inboundServiceFor(c).UpdateInbound(inbound)
+	inbound, needRestart, err := svc.UpdateInbound(inbound)
 	if err != nil {
-		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		writeInboundConfigFailure(c, svc.FromNodeSync, err)
 		return
 	}
 	jsonMsgObj(c, I18nWeb(c, "pages.inbounds.toasts.inboundUpdateSuccess"), inbound, nil)

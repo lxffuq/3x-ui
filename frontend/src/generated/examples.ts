@@ -1271,6 +1271,26 @@ export const EXAMPLES: Record<string, unknown> = {
     "trafficResetDay": 1,
     "up": 0
   },
+  "InboundBadgeClient": {
+    "comment": "",
+    "email": ""
+  },
+  "InboundBadgePage": {
+    "available": false,
+    "hasMore": false,
+    "items": [
+      {
+        "comment": "",
+        "email": ""
+      }
+    ],
+    "observedAt": 0,
+    "page": 0,
+    "pageSize": 0,
+    "revision": "",
+    "stale": false,
+    "total": 0
+  },
   "InboundClientIps": {
     "clientEmail": "",
     "id": 0,
@@ -1336,6 +1356,54 @@ export const EXAMPLES: Record<string, unknown> = {
     "wgDns": "",
     "wgMtu": 0,
     "wgPublicKey": ""
+  },
+  "InboundSummaryCounts": {
+    "active": 0,
+    "depleted": 0,
+    "disabled": 0,
+    "expiring": 0,
+    "total": 0
+  },
+  "InboundSummaryFallback": {
+    "masterId": 0,
+    "path": ""
+  },
+  "InboundSummaryRow": {
+    "counts": {
+      "active": 0,
+      "depleted": 0,
+      "disabled": 0,
+      "expiring": 0,
+      "total": 0
+    },
+    "down": 0,
+    "enable": false,
+    "excludeFromSub": false,
+    "expiryTime": 0,
+    "fallbackParent": null,
+    "id": 1,
+    "lastTrafficResetTime": 0,
+    "listen": "",
+    "network": "",
+    "nextRefreshAt": 0,
+    "nodeId": null,
+    "observedAt": 0,
+    "online": null,
+    "onlineAttribution": "",
+    "originNodeGuid": "",
+    "port": 0,
+    "protocol": "",
+    "remark": "VLESS-443",
+    "security": "",
+    "shareAddr": "",
+    "shareAddrStrategy": "",
+    "subSortIndex": 0,
+    "tag": "",
+    "total": 0,
+    "trafficReset": "",
+    "trafficResetDay": 0,
+    "udpSupported": false,
+    "up": 0
   },
   "InboundTrafficSummary": {
     "down": 2097152,

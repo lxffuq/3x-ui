@@ -4527,6 +4527,68 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
+  "InboundBadgeClient": {
+    "properties": {
+      "comment": {
+        "type": "string"
+      },
+      "email": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "comment",
+      "email"
+    ],
+    "type": "object"
+  },
+  "InboundBadgePage": {
+    "properties": {
+      "available": {
+        "type": "boolean"
+      },
+      "hasMore": {
+        "type": "boolean"
+      },
+      "items": {
+        "items": {
+          "$ref": "#/components/schemas/InboundBadgeClient"
+        },
+        "type": "array"
+      },
+      "observedAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "page": {
+        "type": "integer"
+      },
+      "pageSize": {
+        "type": "integer"
+      },
+      "revision": {
+        "type": "string"
+      },
+      "stale": {
+        "type": "boolean"
+      },
+      "total": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "available",
+      "hasMore",
+      "items",
+      "observedAt",
+      "page",
+      "pageSize",
+      "revision",
+      "stale",
+      "total"
+    ],
+    "type": "object"
+  },
   "InboundClientIps": {
     "description": "InboundClientIps stores IP addresses associated with inbound clients for access control.",
     "properties": {
@@ -4805,6 +4867,184 @@ export const SCHEMAS: Record<string, unknown> = {
       "ssMethod",
       "tag",
       "tlsFlowCapable"
+    ],
+    "type": "object"
+  },
+  "InboundSummaryCounts": {
+    "description": "InboundSummaryCounts mirrors the current Inbounds rollup. Expiring is a subset of Active.",
+    "properties": {
+      "active": {
+        "type": "integer"
+      },
+      "depleted": {
+        "type": "integer"
+      },
+      "disabled": {
+        "type": "integer"
+      },
+      "expiring": {
+        "type": "integer"
+      },
+      "total": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "active",
+      "depleted",
+      "disabled",
+      "expiring",
+      "total"
+    ],
+    "type": "object"
+  },
+  "InboundSummaryFallback": {
+    "properties": {
+      "masterId": {
+        "type": "integer"
+      },
+      "path": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "masterId",
+      "path"
+    ],
+    "type": "object"
+  },
+  "InboundSummaryRow": {
+    "description": "InboundSummaryRow is independent of the full inbound settings model.\nOnline is nil when an observation is not available or complete.",
+    "properties": {
+      "counts": {
+        "$ref": "#/components/schemas/InboundSummaryCounts"
+      },
+      "down": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "enable": {
+        "type": "boolean"
+      },
+      "excludeFromSub": {
+        "type": "boolean"
+      },
+      "expiryTime": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "fallbackParent": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/InboundSummaryFallback"
+          }
+        ],
+        "nullable": true
+      },
+      "id": {
+        "example": 1,
+        "type": "integer"
+      },
+      "lastTrafficResetTime": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "listen": {
+        "type": "string"
+      },
+      "network": {
+        "type": "string"
+      },
+      "nextRefreshAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "nodeId": {
+        "nullable": true,
+        "type": "integer"
+      },
+      "observedAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "online": {
+        "nullable": true,
+        "type": "integer"
+      },
+      "onlineAttribution": {
+        "type": "string"
+      },
+      "originNodeGuid": {
+        "type": "string"
+      },
+      "port": {
+        "type": "integer"
+      },
+      "protocol": {
+        "type": "string"
+      },
+      "remark": {
+        "example": "VLESS-443",
+        "type": "string"
+      },
+      "security": {
+        "type": "string"
+      },
+      "shareAddr": {
+        "type": "string"
+      },
+      "shareAddrStrategy": {
+        "type": "string"
+      },
+      "subSortIndex": {
+        "type": "integer"
+      },
+      "tag": {
+        "type": "string"
+      },
+      "total": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "trafficReset": {
+        "type": "string"
+      },
+      "trafficResetDay": {
+        "type": "integer"
+      },
+      "udpSupported": {
+        "type": "boolean"
+      },
+      "up": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "counts",
+      "down",
+      "enable",
+      "excludeFromSub",
+      "expiryTime",
+      "id",
+      "lastTrafficResetTime",
+      "listen",
+      "network",
+      "onlineAttribution",
+      "originNodeGuid",
+      "port",
+      "protocol",
+      "remark",
+      "security",
+      "shareAddr",
+      "shareAddrStrategy",
+      "subSortIndex",
+      "tag",
+      "total",
+      "trafficReset",
+      "trafficResetDay",
+      "udpSupported",
+      "up"
     ],
     "type": "object"
   },

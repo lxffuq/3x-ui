@@ -92,6 +92,7 @@ func allModels() []any {
 		&model.ClientGlobalTraffic{},
 		&model.NodePendingReset{},
 		&model.NodePendingClientDelete{},
+		&model.NodePendingDepletion{},
 		&model.OutboundSubscription{},
 		&model.SubBalancer{},
 		&model.TuicTrafficReceipt{},
@@ -3605,7 +3606,7 @@ func openDB(dbPath string, initialize bool, lease *MaintenanceLease, finish func
 		sync := sqliteSynchronous()
 		journal := sqliteJournalMode()
 		dsn := dbPath + "?_journal_mode=" + journal + "&_busy_timeout=10000&_synchronous=" + sync + "&_txlock=immediate"
-		db, err = gorm.Open(sqlite.Open(dsn), c)
+		db, err = gorm.Open(sqlite.Dialector{DriverName: panelSQLiteDriver, DSN: dsn}, c)
 		if err != nil {
 			return err
 		}
