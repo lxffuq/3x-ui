@@ -126,11 +126,17 @@ func (s *InboundService) ReconcileNode(ctx context.Context, rt *runtime.Remote, 
 	if !turn.wait(ctx) {
 		return ctx.Err()
 	}
-	return s.reconcileNode(ctx, rt, n, nil)
+	dbGen := database.ConnectionGeneration()
+	err := s.reconcileNode(ctx, rt, n, nil)
+	if err == nil {
+		rearmDeferredNodeDepletion(ctx, nodeID, dbGen)
+	}
+	return err
 }
 
 func (s *InboundService) reconcileNode(ctx context.Context, rt *runtime.Remote, n *model.Node, recheck func() error) error {
 	nodeID := n.Id
+	dbGen := database.ConnectionGeneration()
 	db := database.GetDB()
 	fences, err := readNodeMoveFences(db.WithContext(ctx), nodeID)
 	if err != nil {
@@ -263,8 +269,10 @@ func (s *InboundService) reconcileNode(ctx context.Context, rt *runtime.Remote, 
 			rt.AdoptInboundAlias(runtimeIb, *alias)
 			logger.Infof("adopted compatible inbound %q on node %s as %q", alias.Tag, n.Name, ib.Tag)
 		}
-		if _, err := rt.ReconcileInbound(pushCtx, runtimeIb, existsOnNode); err != nil {
+		if pushed, err := rt.ReconcileInbound(pushCtx, runtimeIb, existsOnNode); err != nil {
 			errs = append(errs, fmt.Errorf("reconcile inbound %d: %w", ib.Id, err))
+		} else if pushed {
+			rearmDeferredInboundDepletion(pushCtx, nodeID, ib.Id, dbGen)
 		}
 	}
 	saveCursor(resumeID)
@@ -406,6 +414,66 @@ func (write nodeClientTrafficWrite) apply(tx *gorm.DB, now int64) error {
 		cs.ExpiryTime, cs.Reset, cs.ResetDay, cs.ResetWeekday,
 		cs.LastOnline, cs.Email,
 	).Error
+}
+
+// End a batch before a repeated key or special lifecycle change so the next
+// write sees the preceding result, just as it would with individual updates.
+func applyNodeTrafficWrites(tx *gorm.DB, writes []nodeClientTrafficWrite, now int64) error {
+	const batchSize = sqliteMaxVars / 10
+	seen := make(map[string]struct{}, min(batchSize, len(writes)))
+	for len(writes) > 0 {
+		clear(seen)
+		for _, write := range writes[:min(batchSize, len(writes))] {
+			if write.renewed || write.frozen || !write.stats.Enable {
+				break
+			}
+			if _, duplicate := seen[write.stats.Email]; duplicate {
+				break
+			}
+			seen[write.stats.Email] = struct{}{}
+		}
+		if len(seen) < 2 {
+			if err := writes[0].apply(tx, now); err != nil {
+				return err
+			}
+			writes = writes[1:]
+			continue
+		}
+		if err := applyEnabledNodeTrafficBatch(tx, writes[:len(seen)]); err != nil {
+			return err
+		}
+		writes = writes[len(seen):]
+	}
+	return nil
+}
+
+// Enabled input preserves the master's enable flag. PostgreSQL prelocks the
+// targets in snapshot order before the update can visit them in plan order.
+func applyEnabledNodeTrafficBatch(tx *gorm.DB, batch []nodeClientTrafficWrite) error {
+	const row = "(CAST(? AS INT), CAST(? AS TEXT), CAST(? AS BIGINT), CAST(? AS BIGINT), CAST(? AS BIGINT), CAST(? AS BIGINT), CAST(? AS BIGINT), CAST(? AS BIGINT), CAST(? AS BIGINT), CAST(? AS BIGINT))"
+	args := make([]any, 0, len(batch)*10)
+	for index, write := range batch {
+		stats := write.stats
+		args = append(args, index, stats.Email, write.deltaUp, write.deltaDown, stats.Total,
+			stats.ExpiryTime, stats.Reset, stats.ResetDay, stats.ResetWeekday, stats.LastOnline)
+	}
+	source := "changes"
+	if tx.Name() == database.DialectPostgres {
+		source = `(SELECT changes.* FROM changes JOIN client_traffics AS target ON target.email = changes.address
+			ORDER BY changes.seq FOR NO KEY UPDATE OF target)`
+	}
+	query := fmt.Sprintf(`
+WITH changes(seq, address, du, dd, quota, expiry, period, day_of_month, day_of_week, seen) AS (VALUES %s)
+UPDATE client_traffics SET
+  up = %s, down = %s, enable = enable, total = usage.quota, expiry_time = %s,
+  reset = usage.period, reset_day = usage.day_of_month, reset_weekday = usage.day_of_week, last_online = %s
+FROM %s AS usage WHERE client_traffics.email = usage.address`,
+		strings.Repeat(row+",", len(batch)-1)+row,
+		strings.Replace(database.ClampedAddExpr("up"), "?", "usage.du", 1),
+		strings.Replace(database.ClampedAddExpr("down"), "?", "usage.dd", 1),
+		strings.Replace(database.ClientTrafficExpiryMergeExpr(), "?", "usage.expiry", 1),
+		database.GreatestExpr("last_online", "usage.seen"), source)
+	return tx.Exec(query, args...).Error
 }
 
 // mergeActivationExpiry: master absolute wins; node may only activate when
@@ -1926,10 +1994,8 @@ func (s *InboundService) setRemoteTrafficObserved(ctx context.Context, nodeID in
 	}
 	// Client reconciliation used the planned traffic values in memory. Lock
 	// the existing traffic rows only now, in snapshot order, before commit.
-	for _, write := range trafficWrites {
-		if err := write.apply(tx, now); err != nil {
-			return false, err
-		}
+	if err := applyNodeTrafficWrites(tx, trafficWrites, now); err != nil {
+		return false, err
 	}
 	for _, emails := range chunkStrings(slices.Sorted(maps.Keys(activatedEmails)), sqlInChunk) {
 		if err := liftActivatedClientRecordExpiries(tx.Model(&model.ClientRecord{}).Where("email IN ?", emails)); err != nil {
@@ -2186,16 +2252,22 @@ func (*InboundService) FailNodeOnlinePoll(poll xray.NodeOnlinePoll, reason strin
 	poll.Fail(currentXrayProcess(), reason)
 }
 
+// GetKernelOnlineClients returns independently fresh kernel-mode AmneziaWG online emails.
+func (s *InboundService) GetKernelOnlineClients() []string {
+	return amneziawgkern.GetCollector().OnlineEmails(time.Now())
+}
+
 func (s *InboundService) GetOnlineClients() []string {
+	now := time.Now()
 	// Kernel-mode AmneziaWG peers are invisible to Xray's online-users set;
 	// their handshakes are the equivalent signal, unioned in once here.
-	kernelOnline := amneziawgkern.GetCollector().OnlineEmails(time.Now())
+	kernelOnline := amneziawgkern.GetCollector().OnlineEmails(now)
 
 	process := currentXrayProcess()
 	if process == nil {
 		return kernelOnline
 	}
-	xrayOnline := process.GetOnlineClients()
+	xrayOnline := process.GetOnlineClientsAt(now, onlineGracePeriodMs)
 	if len(kernelOnline) == 0 {
 		return xrayOnline
 	}
@@ -2506,10 +2578,10 @@ func (s *InboundService) RefreshLocalOnlineClients(activeEmails, activeInboundTa
 	}
 }
 
-// PublishXrayOnlineClients records a successful poll on the current running core.
-func (s *InboundService) PublishXrayOnlineClients(process *xray.Process, activeEmails, activeInboundTags []string) {
+// PublishXrayOnlineSample records timestamped Xray observations on the current running core.
+func (s *InboundService) PublishXrayOnlineSample(process *xray.Process, sample xray.XrayOnlineSample, now int64) {
 	if process != nil && process == currentXrayProcess() && process.IsRunning() {
-		process.RecordXrayOnlineSample(activeEmails, activeInboundTags, time.Now().UnixMilli(), onlineGracePeriodMs)
+		process.RecordXrayOnlineObservations(sample, now, onlineGracePeriodMs)
 	}
 }
 
