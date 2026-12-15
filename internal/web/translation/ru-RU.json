@@ -435,6 +435,7 @@
       "export": "Экспорт ссылок",
       "clone": "Клонировать",
       "resetAllTraffic": "Сброс трафика всех подключений",
+      "resetSortOrder": "Сбросить сортировку к порядку по умолчанию",
       "resetAllTrafficTitle": "Сброс трафика всех подключений",
       "resetAllTrafficContent": "Вы уверены, что хотите сбросить трафик всех подключений?",
       "email": "Email",
@@ -852,6 +853,18 @@
         "peerNumberConfig": "Конфиг Peer {n}"
       },
       "sniffingDestOverride": "Переопределение назначения",
+      "changeIdLabel": "ID входящего (tag)",
+      "changeIdDesc": "Только справочно: проверяются лишь локальные ссылки шаблона панели на текущий ID (теги удалённых узлов не проверяются). Сохранение выполняется обычным редактором и не блокируется этим предпросмотром.",
+      "changeIdRenameWarning": "Смена ID входящего не атомарна: активный трафик может прерваться, учёт трафика входящего может быть затронут, занятый ID при сохранении может быть заменён автосгенерированным, а обновление ссылок маршрутизации/loopback может завершиться ошибкой. Теги удалённых узлов не проверяются; избегайте переименования при активном трафике.",
+      "changeIdValid": "Новый ID выглядит свободным на этой панели.",
+      "changeIdUnchanged": "ID не изменён.",
+      "changeIdAuto": "Оставьте пустым, чтобы ID был создан автоматически при сохранении.",
+      "changeIdInvalid": "Новый ID может быть недоступен: {reason}.",
+      "changeIdRoutingRefs": "{count} локальных правил маршрутизации сейчас ссылаются на этот ID.",
+      "changeIdLoopbackRefs": "{count} локальных loopback-исходящих сейчас ссылаются на этот ID.",
+      "changeIdReasonTooLong": "превышает {max} байт UTF-8",
+      "changeIdReasonInUse": "уже используется другим входящим или шаблоном Xray",
+      "changeIdCheckFailed": "Не удалось проверить новый ID: {reason}",
       "realityWatch": {
         "title": "Поддерживать REALITY в работе",
         "savedWithInbound": "Они сохраняются вместе с инбаундом.",
@@ -1912,6 +1925,7 @@
       "subHappPerAppListDesc": "Имена пакетов Android-приложений для включения или исключения через запятую (например, org.telegram.messenger).",
       "subHappPresetIran": "Обход сайтов Ирана (Iran Bypass)",
       "subHappPresetChina": "Китай напрямую (Bypass-CN)",
+      "subHappPresetRussia": "Обход сайтов России (Russia Bypass)",
       "subHappIncludeAdblock": "Добавить AdBlock",
       "subHappApplyPreset": "Применить шаблон",
       "subHappPresetGlobal": "Полный прокси (Global)",
@@ -2101,6 +2115,20 @@
       "wechatEventsDesc": "Выберите события для уведомлений и пороговые значения."
     },
     "xray": {
+      "openvpnInput": "Ввод профиля",
+      "openvpnPaste": "Вставить профиль",
+      "openvpnUpload": "Импортировать файл .ovpn",
+      "openvpnChooseFile": "Выберите или перетащите файл .ovpn",
+      "openvpnProfile": "Профиль OpenVPN",
+      "openvpnInvalidProfile": "Недопустимый профиль. Используйте непустой файл .ovpn в UTF-8 размером до 128 КиБ.",
+      "openvpnInvalidCredentials": "Введите оба действительных реквизита или очистите оба поля.",
+      "openvpnDisabled": "Отключён",
+      "openvpnNotApplied": "Не применён",
+      "openvpnConnecting": "Подключение",
+      "openvpnConnected": "Подключён",
+      "openvpnReconnecting": "Переподключение",
+      "openvpnError": "Ошибка туннеля",
+      "openvpnReconnect": "Переподключить OpenVPN",
       "importRules": "Импорт правил",
       "exportRules": "Экспорт правил",
       "importOutbounds": "Импорт исходящих",
@@ -2286,6 +2314,7 @@
         "serverNamePlaceholder": "имя сервера",
         "verifyPeerName": "Проверять имя peer",
         "pinnedSha256": "Pinned SHA256",
+        "pinnedSha256Invalid": "Каждый пин — 64-символьный hex SHA-256 (двоеточия допустимы), пины разделяются запятыми.",
         "useSystemCA": "Использовать системные CA",
         "shortId": "Short ID",
         "sockopts": "Sockopts",
@@ -2380,7 +2409,15 @@
         "outboundUpdated": "Исходящее соединение PIA обновлено",
         "addedServers": "Добавленные серверы",
         "alreadyAdded": "Этот сервер уже в списке исходящих. Чтобы обновить ключ, нажмите {reset}.",
-        "provisionFailed": "Не удалось создать исходящее PIA. Попробуйте ещё раз."
+        "provisionFailed": "Не удалось создать исходящее PIA. Попробуйте ещё раз.",
+        "renewalNotice": "Токены управления PIA истекают через 24 часа. По умолчанию вход сохраняет только токен; включите автообновление ниже (требуется NODE_TOKEN_ENCRYPTION), чтобы сохранить зашифрованный пароль — его можно удалить в любой момент без выхода.",
+        "enableAutoRenew": "Запомнить пароль (в зашифрованном виде) для автообновления токена",
+        "automaticRenewal": "Автообновление",
+        "renewalEnabled": "Включено (зашифрованные учётные данные)",
+        "renewalDisabled": "Отключено (войдите снова с включённым автообновлением, чтобы активировать)",
+        "renewalUnavailable": "Недоступно (включите NODE_TOKEN_ENCRYPTION на сервере)",
+        "disableRenewal": "Отключить автообновление",
+        "clearSavedCredentials": "Очистить сохранённые учётные данные PIA"
       },
       "tabBalancerSettings": "Настройки балансировщика",
       "tabObservatory": "Обсерватория",
@@ -2709,7 +2746,8 @@
         "allowInsecure": "Пропустить проверку TLS-сертификата (allowInsecure / skip-cert-verify).",
         "vlessRoute": "Одно значение маршрута VLESS (0-65535), встраиваемое в UUID, напр. 443. Оставьте пустым, чтобы отключить.",
         "mihomoX25519": "Только для Mihomo: REALITY-рукопожатие с обычным X25519, без ML-KEM (support-x25519mlkem768: false). Для серверов на Xray-core ниже 26.9.8, которым ML-KEM не нужен.",
-        "remark": "Обычная метка для этого хоста. Вставьте {{HOST}} в шаблон ремарки, чтобы включить ее в имя конфигурации."
+        "remark": "Обычная метка для этого хоста. Вставьте {{HOST}} в шаблон ремарки, чтобы включить ее в имя конфигурации.",
+        "pinFetchUnavailable": "Автоматическое получение требует одну однозначную цель TCP/TLS и считывает предъявленный конечный сертификат без проверки подлинности на всех маршрутах клиента/CDN. Ручной ввод остаётся доступным."
       },
       "remarkVars": {
         "title": "Переменные шаблона",
@@ -3154,5 +3192,10 @@
       "trafficRemaining": "Оставшийся трафик 3x-ui",
       "trafficQuotaUnset": "Лимит не задан"
     }
+  },
+  "unsavedChanges": {
+    "title": "Несохранённые изменения",
+    "discardMessage": "У вас есть несохранённые изменения. Покинуть страницу и отменить их?",
+    "leave": "Покинуть"
   }
 }

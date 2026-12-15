@@ -435,6 +435,7 @@
       "export": "Експортувати всі URL-адреси",
       "clone": "Клон",
       "resetAllTraffic": "Скинути весь вхідний трафік",
+      "resetSortOrder": "Скинути сортування до типового порядку панелі",
       "resetAllTrafficTitle": "Скинути весь вхідний трафік",
       "resetAllTrafficContent": "Ви впевнені, що бажаєте скинути трафік усіх вхідних?",
       "email": "Email",
@@ -851,6 +852,18 @@
         "peerNumberConfig": "Конфіг Peer {n}"
       },
       "sniffingDestOverride": "Перевизначення призначення",
+      "changeIdLabel": "ID вхідного (tag)",
+      "changeIdDesc": "Лише довідково: перевіряються лише локальні посилання шаблону панелі на поточний ID (теги віддалених вузлів не перевіряються). Збереження виконується звичайним редактором і не блокується цим переглядом.",
+      "changeIdRenameWarning": "Зміна ID вхідного не є атомарною: активний трафік може перерватися, облік трафіку вхідного може бути порушений, зайнятий ID під час збереження може бути замінений автозгенерованим, а оновлення посилань маршрутизації/loopback може завершитися помилкою. Теги віддалених вузлів не перевіряються; уникайте перейменування під час активного трафіку.",
+      "changeIdValid": "Новий ID виглядає доступним на цій панелі.",
+      "changeIdUnchanged": "ID не змінено.",
+      "changeIdAuto": "Залиште порожнім, щоб створити ID автоматично під час збереження.",
+      "changeIdInvalid": "Новий ID може бути непридатним: {reason}.",
+      "changeIdRoutingRefs": "{count} локальних правил маршрутизації зараз посилаються на цей ID.",
+      "changeIdLoopbackRefs": "{count} локальних loopback-вихідних зараз посилаються на цей ID.",
+      "changeIdReasonTooLong": "перевищує {max} байтів UTF-8",
+      "changeIdReasonInUse": "вже використовується іншим вхідним або шаблоном Xray",
+      "changeIdCheckFailed": "Не вдалося перевірити новий ID: {reason}",
       "advancedTitle": "Додаткові налаштування",
       "realityWatch": {
         "title": "Підтримувати REALITY у роботі",
@@ -1912,6 +1925,7 @@
       "subHappPerAppListDesc": "Назви пакетів програм Android через кому для включення або виключення (напр. org.telegram.messenger).",
       "subHappPresetIran": "Обхід для Ірану",
       "subHappPresetChina": "Китай напряму (Bypass-CN)",
+      "subHappPresetRussia": "Обхід для Росії",
       "subHappIncludeAdblock": "Додати AdBlock",
       "subHappApplyPreset": "Застосувати шаблон",
       "subHappPresetGlobal": "Усе через проксі",
@@ -2101,6 +2115,20 @@
       "wechatEventsDesc": "Виберіть події для сповіщень і порогові значення."
     },
     "xray": {
+      "openvpnInput": "Введення профілю",
+      "openvpnPaste": "Вставити профіль",
+      "openvpnUpload": "Імпортувати файл .ovpn",
+      "openvpnChooseFile": "Виберіть або перетягніть файл .ovpn",
+      "openvpnProfile": "Профіль OpenVPN",
+      "openvpnInvalidProfile": "Недійсний профіль. Використовуйте непорожній файл .ovpn у UTF-8 розміром до 128 КіБ.",
+      "openvpnInvalidCredentials": "Введіть обидва дійсні облікові дані або очистьте обидва поля.",
+      "openvpnDisabled": "Вимкнено",
+      "openvpnNotApplied": "Не застосовано",
+      "openvpnConnecting": "Підключення",
+      "openvpnConnected": "Підключено",
+      "openvpnReconnecting": "Повторне підключення",
+      "openvpnError": "Помилка тунелю",
+      "openvpnReconnect": "Перепідключити OpenVPN",
       "save": "Зберегти",
       "restartSuccess": "Xray успішно перезапущено",
       "stopSuccess": "Xray успішно зупинено",
@@ -2286,6 +2314,7 @@
         "serverNamePlaceholder": "ім'я сервера",
         "verifyPeerName": "Перевіряти ім'я peer",
         "pinnedSha256": "Pinned SHA256",
+        "pinnedSha256Invalid": "Кожен пін — 64-символьний hex SHA-256 (двокрапки допустимі), піни розділяються комами.",
         "useSystemCA": "Використовувати системні CA",
         "shortId": "Short ID",
         "sockopts": "Sockopts",
@@ -2380,7 +2409,15 @@
         "outboundUpdated": "Вихідний PIA оновлено",
         "addedServers": "Додані сервери",
         "alreadyAdded": "Цей сервер уже в списку вихідних. Щоб оновити ключ, натисніть {reset}.",
-        "provisionFailed": "Не вдалося створити вихідний PIA. Спробуйте ще раз."
+        "provisionFailed": "Не вдалося створити вихідний PIA. Спробуйте ще раз.",
+        "renewalNotice": "Токени керування PIA діють 24 години. Типово вхід зберігає лише токен; увімкніть автооновлення нижче (потрібен NODE_TOKEN_ENCRYPTION), щоб зберегти зашифрований пароль, який можна стерти будь-коли без виходу.",
+        "enableAutoRenew": "Запам’ятати пароль (у зашифрованому вигляді) для автооновлення токена",
+        "automaticRenewal": "Автооновлення",
+        "renewalEnabled": "Увімкнено (зашифровані облікові дані)",
+        "renewalDisabled": "Вимкнено (увійдіть знову з увімкненим автооновленням, щоб активувати)",
+        "renewalUnavailable": "Недоступно (увімкніть NODE_TOKEN_ENCRYPTION на сервері)",
+        "disableRenewal": "Вимкнути автооновлення",
+        "clearSavedCredentials": "Очистити збережені облікові дані PIA"
       },
       "tabBalancerSettings": "Налаштування балансувальника",
       "tabObservatory": "Обсерваторія",
@@ -2709,7 +2746,8 @@
         "allowInsecure": "Пропускати перевірку TLS-сертифіката (allowInsecure / skip-cert-verify).",
         "vlessRoute": "Одне значення маршруту VLESS (0-65535), що вбудовується в UUID, напр. 443. Залиште порожнім, щоб не використовувати.",
         "mihomoX25519": "Лише для Mihomo: рукостискання REALITY зі звичайним X25519, без ML-KEM (support-x25519mlkem768: false). Для серверів на Xray-core нижче 26.9.8, яким ML-KEM не потрібен.",
-        "remark": "Звичайна мітка для цього хоста. Вставте {{HOST}} у шаблон примітки, щоб включити її в назву конфігурації."
+        "remark": "Звичайна мітка для цього хоста. Вставте {{HOST}} у шаблон примітки, щоб включити її в назву конфігурації.",
+        "pinFetchUnavailable": "Автоматичне отримання потребує одну однозначну ціль TCP/TLS і зчитує поданий кінцевий сертифікат без перевірки ідентичності на всіх шляхах клієнта/CDN. Ручне введення залишається доступним."
       },
       "remarkVars": {
         "title": "Змінні шаблону",
@@ -3154,5 +3192,10 @@
       "trafficRemaining": "Залишок трафіку 3x-ui",
       "trafficQuotaUnset": "Ліміт не задано"
     }
+  },
+  "unsavedChanges": {
+    "title": "Незбережені зміни",
+    "discardMessage": "У вас є незбережені зміни. Залишити сторінку та скасувати їх?",
+    "leave": "Залишити"
   }
 }
