@@ -1132,16 +1132,16 @@ reset_config() {
 # would loop forever.
 prompt_server_ipv4() {
     local answer
-    while read -rp "Please enter your server's public IPv4 address: " answer; do
+    while read -rp "请输入服务器的公网 IPv4 地址：" answer; do
         answer="${answer// /}"
         if ip_ssl_ipv4 "$answer"; then
             server_ip="$answer"
             return 0
         fi
-        LOGE "Invalid IPv4 address. Please try again."
+        LOGE "无效的 IPv4 地址，请重试。"
     done
     echo ""
-    LOGE "No server IP was given."
+    LOGE "未提供服务器 IP。"
     return 1
 }
 
