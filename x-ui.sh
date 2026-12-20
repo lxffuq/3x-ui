@@ -2001,24 +2001,24 @@ ufw_ping_target() {
 
 toggle_ping() {
     if ! command -v ufw &>/dev/null || [[ ! -f "${ufw_rules_folder}/before.rules" ]]; then
-        LOGE "ufw is not installed. Install the firewall first (option 1)."
+        LOGE "未安装 ufw。请先安装防火墙（选项 1）。"
         return 1
     fi
     local current
     current=$(ufw_ping_target before.rules)
     if [[ -z "${current}" ]]; then
-        LOGE "No echo-request rule found in ${ufw_rules_folder}/before.rules, so it was left unchanged."
+        LOGE "在 ${ufw_rules_folder}/before.rules 中未找到 echo-request 规则，已保持不变。"
         return 1
     fi
 
     local target
     if [[ "${current}" == "ACCEPT" ]]; then
-        echo "The server currently answers ping."
-        confirm "Block ping (ICMP echo requests) on IPv4 and IPv6?" "n" || return 0
+        echo "服务器当前会响应 Ping。"
+        confirm "在 IPv4 和 IPv6 上屏蔽 Ping（ICMP echo 请求）吗？" "n" || return 0
         target="DROP"
     else
-        echo "The server currently ignores ping."
-        confirm "Allow ping (ICMP echo requests) on IPv4 and IPv6?" "n" || return 0
+        echo "服务器当前会忽略 Ping。"
+        confirm "在 IPv4 和 IPv6 上允许 Ping（ICMP echo 请求）吗？" "n" || return 0
         target="ACCEPT"
     fi
 
@@ -2028,7 +2028,7 @@ toggle_ping() {
         rule=$(ufw_ping_rule "${file}")
         sed -i -E "s/^(${rule}) (ACCEPT|DROP)([[:space:]]*)$/\1 ${target}\3/" "${ufw_rules_folder}/${file}"
         if [[ "$(ufw_ping_target "${file}")" != "${target}" ]]; then
-            LOGE "Could not update the echo-request rule in ${ufw_rules_folder}/${file}."
+            LOGE "无法更新 ${ufw_rules_folder}/${file} 中的 echo-request 规则。"
             failed=1
         fi
     done
@@ -2036,17 +2036,17 @@ toggle_ping() {
     # ufw translates its status line, so read it in the C locale.
     if grep -q "Status: active" <<<"$(LC_ALL=C ufw status)"; then
         if ! ufw reload; then
-            LOGE "ufw reload failed. The rules files are updated, but the running firewall still uses the old rule."
+            LOGE "ufw 重新加载失败。规则文件已更新，但运行中的防火墙仍在使用旧规则。"
             return 1
         fi
     else
-        echo "The firewall is not active, so the change applies once it is enabled."
+        echo "防火墙未启用，该更改将在启用后生效。"
     fi
     [[ ${failed} == 0 ]] || return 1
     if [[ "${target}" == "DROP" ]]; then
-        LOGI "Ping is now blocked."
+        LOGI "Ping 现已被屏蔽。"
     else
-        LOGI "Ping is now allowed."
+        LOGI "Ping 现已允许。"
     fi
 }
 
