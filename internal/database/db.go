@@ -272,6 +272,9 @@ func initModels() error {
 	if err := migrateTgIDIndex(); err != nil {
 		return err
 	}
+	if err := dropUnusedClientHwidIndexes(); err != nil {
+		return err
+	}
 	if err := migrateClientTrafficResetColumns(); err != nil {
 		return err
 	}
@@ -285,6 +288,9 @@ func initModels() error {
 		return err
 	}
 	if err := migrateClientInboundReverseIndex(db); err != nil {
+		return err
+	}
+	if err := dropNodePendingDepletionDueIndex(db); err != nil {
 		return err
 	}
 	if IsPostgres() {
@@ -515,6 +521,14 @@ func migrateClientInboundReverseIndex(conn *gorm.DB) error {
 		return nil
 	}
 	return conn.Exec("CREATE INDEX IF NOT EXISTS " + indexName + " ON client_inbounds (inbound_id, client_id)").Error
+}
+
+// Drop idx_depletion_due so last_attempt_at updates use PostgreSQL HOT updates (#7659).
+func dropNodePendingDepletionDueIndex(conn *gorm.DB) error {
+	if !conn.Migrator().HasIndex(&model.NodePendingDepletion{}, "idx_depletion_due") {
+		return nil
+	}
+	return conn.Migrator().DropIndex(&model.NodePendingDepletion{}, "idx_depletion_due")
 }
 
 func dropLegacySQLiteClientInboundReverseIndex(conn *gorm.DB, indexName string) error {
@@ -1437,6 +1451,18 @@ func migrateTgIDIndex() error {
 		return nil
 	}
 	return db.Migrator().CreateIndex(&model.ClientRecord{}, "TgID")
+}
+
+// Every client_hwids read filters on sub_id, which idx_client_hwids_sub_hash leads with (#7660);
+// AutoMigrate never drops the old indexes, and last_seen's blocks HOT updates on each fetch.
+func dropUnusedClientHwidIndexes() error {
+	for _, name := range []string{"idx_client_hwids_last_seen", "idx_client_hwids_sub_id"} {
+		if err := db.Exec(`DROP INDEX IF EXISTS "` + name + `"`).Error; err != nil {
+			log.Printf("Error dropping unused index %s: %v", name, err)
+			return err
+		}
+	}
+	return nil
 }
 
 // normalizeInboundSubSortIndex lifts legacy zero defaults to 1.
