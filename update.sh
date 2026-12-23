@@ -40,6 +40,9 @@ _fail() {
 xui_update_run_id="${XUI_UPDATE_RUN_ID:-0}"
 [[ "${xui_update_run_id}" =~ ^[0-9]+$ ]] || xui_update_run_id="0"
 xui_update_status_file="${XUI_UPDATE_STATUS_FILE:-/etc/x-ui/update-status.json}"
+stage_dir=""
+xui_rc_temp=""
+xui_script_temp=""
 
 _write_update_status() {
     local state="$1"
@@ -55,6 +58,9 @@ _write_update_status() {
 
 _report_update_exit() {
     local code=$?
+    [[ -z "${stage_dir:-}" ]] || rm -rf -- "${stage_dir}"
+    [[ -z "${xui_rc_temp:-}" ]] || rm -f -- "${xui_rc_temp}"
+    [[ -z "${xui_script_temp:-}" ]] || rm -f -- "${xui_script_temp}"
     if [[ "${code}" -eq 0 ]]; then
         _write_update_status "success" "0"
     else
@@ -73,10 +79,6 @@ if _command_exists curl; then
 else
     _fail "错误：未找到命令 'curl'。"
 fi
-# The panel sets XUI_UPDATE_PROXY to its egress bridge's socks5h URL for the GitHub downloads.
-# The IP lookups use plain curl so they still report this server's own address.
-[[ -n "${XUI_UPDATE_PROXY}" ]] && curl_bin="${curl_bin} --proxy ${XUI_UPDATE_PROXY}"
-
 # Check OS and set release variable
 if [[ -f /etc/os-release ]]; then
     source /etc/os-release
@@ -134,6 +136,35 @@ load_xui_env() {
         source "$env_file"
         set +a
     fi
+}
+
+# Resolve the existing parent and reject relative paths and the filesystem root.
+normalize_xui_folder() {
+    local folder="$1" parent name resolved
+    while [[ "$folder" == */ && "$folder" != "/" ]]; do folder="${folder%/}"; done
+    [[ "$folder" == /* && "$folder" != "/" ]] || return 1
+    name="${folder##*/}"
+    [[ "$name" != "." && "$name" != ".." ]] || return 1
+    parent="${folder%/*}"
+    parent="$(cd -- "${parent:-/}" && pwd -P)" || return 1
+    folder="${parent%/}/${name}"
+    if [[ -d "$folder" ]]; then
+        resolved="$(cd -- "$folder" && pwd -P)" || return 1
+        [[ "$resolved" != "/" ]] || return 1
+    fi
+    printf '%s\n' "$folder"
+}
+
+is_nonempty_regular_file() {
+    [[ ! -L "$1" && -f "$1" && -s "$1" ]]
+}
+
+prepare_update_environment() {
+    load_xui_env
+    xui_folder="$(normalize_xui_folder "${XUI_MAIN_FOLDER-$xui_folder}")" || _fail "错误：XUI_MAIN_FOLDER 无效。"
+    # GitHub downloads use the panel egress bridge; IP lookups use plain curl.
+    curl_cmd=("${curl_bin}")
+    [[ -z "${XUI_UPDATE_PROXY:-}" ]] || curl_cmd+=(--proxy "${XUI_UPDATE_PROXY}")
 }
 
 install_base() {
@@ -272,8 +303,9 @@ setup_fail2ban() {
 # cannot write anything this update needs. Say so once, up front, instead of
 # dying partway through with "Failed to download x-ui".
 require_writable_update_paths() {
-    local dir probe
-    for dir in "${xui_folder%/*}" "/usr/bin"; do
+    local dir probe parent_dir
+    parent_dir="$(dirname "${xui_folder}")"
+    for dir in "$parent_dir" "/usr/bin"; do
         [[ -n "$dir" && -d "$dir" ]] || continue
         probe="${dir}/.x-ui-write-test.$$"
         # A real write test rather than [[ -w ]]: this runs as root, where a
@@ -453,7 +485,7 @@ _install_xui_service_unit() {
 
     rm -f "$temp_file"
     if [[ "$source_is_url" == "true" ]]; then
-        ${curl_bin} -fLRo "$temp_file" "$source" > /dev/null 2>&1
+        "${curl_cmd[@]}" -fLRo "$temp_file" "$source" > /dev/null 2>&1
     else
         cp -f "$source" "$temp_file" > /dev/null 2>&1
     fi
@@ -486,20 +518,59 @@ require_repo_files() {
     shift
     [[ "${ref}" == "main" ]] && return 0
     for name in "$@"; do
-        status=$(${curl_bin} -sIL --retry 3 --connect-timeout 15 -o /dev/null -w '%{http_code}' "https://raw.githubusercontent.com/MHSanaei/3x-ui/${ref}/${name}")
+        status=$("${curl_cmd[@]}" -sIL --retry 3 --connect-timeout 15 -o /dev/null -w '%{http_code}' "https://raw.githubusercontent.com/MHSanaei/3x-ui/${ref}/${name}")
         if [[ "${status}" != "200" ]]; then
             _fail "错误：${name} 在 ${ref} 中不可用（HTTP ${status}）。请更新到包含该文件的发布版本，或更新到 'dev-latest'。当前安装未受影响。"
         fi
     done
 }
 
-update_x-ui() {
-    cd ${xui_folder%/x-ui}/
+# Legacy pinned releases may genuinely lack a checksum. Bound the numeric
+# components before bash arithmetic to avoid accepting overflowing tags.
+is_legacy_checksum_tag() {
+    [[ "$1" =~ ^v?([0-9]{1,6})\.([0-9]{1,6})(\.[0-9]{1,6})?([.-][0-9A-Za-z.-]+)?$ ]] &&
+        (( 10#${BASH_REMATCH[1]} < 3 || (10#${BASH_REMATCH[1]} == 3 && 10#${BASH_REMATCH[2]} < 8) ))
+}
 
-    load_xui_env
+verify_release_checksum() {
+    local url="$1" file="$2" tag="${3:-}" sums="$2.sha256" code expected actual curl_rc=0
+    rm -f "${sums}"
+    code=$("${curl_cmd[@]}" -sL --retry 3 --retry-delay 3 --connect-timeout 15 --max-time 60 -o "${sums}" -w '%{http_code}' "${url}.sha256") || curl_rc=$?
+    if [[ "${code}" == "200" ]] && { [[ "$curl_rc" -eq 0 ]] || [[ -s "${sums}" ]]; }; then
+        expected=$(awk 'NR == 1 {print $1}' "${sums}")
+        actual=$(sha256sum "${file}" | awk '{print $1}')
+        if [[ ! "${expected}" =~ ^[0-9a-f]{64}$ || "${expected}" != "${actual}" ]]; then
+            rm -f "${sums}" "${file}"
+            echo -e "${red}$(basename "${file}") 的校验和不匹配：预期为 ${expected:-<none>}，实际为 ${actual}${plain}"
+            return 1
+        fi
+        if [[ "$curl_rc" -eq 0 ]]; then
+            rm -f "${sums}"
+            echo -e "${green}校验和验证通过：${actual}${plain}"
+            return 0
+        fi
+    fi
+    rm -f "${sums}"
+    if [[ "$curl_rc" -eq 0 && "${code}" == "404" ]] && is_legacy_checksum_tag "${tag}"; then
+        echo -e "${yellow}旧版 ${tag}（v3.8.0 之前）未发布校验和，跳过验证${plain}"
+        return 0
+    fi
+    if [[ "${XUI_ALLOW_UNVERIFIED_UPDATE:-}" == "true" ]]; then
+        echo -e "${yellow}无法验证 $(basename "${file}") 的校验和（HTTP ${code}，curl 退出码 ${curl_rc}）；因 XUI_ALLOW_UNVERIFIED_UPDATE=true 继续${plain}"
+        return 0
+    fi
+    rm -f "${file}"
+    echo -e "${red}验证 $(basename "${file}") 的校验和失败（HTTP ${code}，curl 退出码 ${curl_rc}）。设置 XUI_ALLOW_UNVERIFIED_UPDATE=true 可跳过。${plain}"
+    return 1
+}
+
+update_x-ui() {
+    local parent_dir
+    parent_dir="$(dirname "${xui_folder}")"
+    cd "${parent_dir}" || _fail "错误：无法进入父目录 ${parent_dir}"
 
     if [ -f "${xui_folder}/x-ui" ]; then
-        current_xui_version=$(${xui_folder}/x-ui -v)
+        current_xui_version=$("${xui_folder}/x-ui" -v)
         echo -e "${green}当前 x-ui 版本：${current_xui_version}${plain}"
     else
         _fail "错误：当前 x-ui 版本：未知"
@@ -509,12 +580,14 @@ update_x-ui() {
 
     # XUI_UPDATE_TAG lets the panel target a specific release tag (e.g. the
     # rolling dev-latest pre-release). Empty keeps the default latest-stable flow.
-    if [[ -n "${XUI_UPDATE_TAG}" ]]; then
+    local requested_tag="latest"
+    if [[ -n "${XUI_UPDATE_TAG:-}" ]]; then
         tag_version="${XUI_UPDATE_TAG}"
+        requested_tag="${XUI_UPDATE_TAG}"
         echo -e "${green}使用更新标签：${tag_version}${plain}"
     else
-        tag_version=$(${curl_bin} -Ls "https://api.github.com/repos/lxffuq/3x-ui/releases/latest" 2> /dev/null | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
-        if [[ ! -n "$tag_version" ]]; then
+        tag_version=$("${curl_cmd[@]}" -Ls "https://api.github.com/repos/lxffuq/3x-ui/releases/latest" 2> /dev/null | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+        if [[ -z "$tag_version" ]]; then
             _fail "错误：获取 x-ui 版本失败，可能是 GitHub API 限制，请稍后重试"
         fi
     fi
@@ -528,35 +601,28 @@ update_x-ui() {
     # The unit files are only fetched when the release tarball lacks them, so
     # they are checked at that point instead of here.
     [[ $release == "alpine" ]] && require_repo_files "${script_ref}" "x-ui.rc"
-    ${curl_bin} -fLRo ${xui_folder}-linux-$(arch).tar.gz https://github.com/lxffuq/3x-ui/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz 2> /dev/null
+    stage_dir="$(mktemp -d "${parent_dir}/.x-ui-update-stage.XXXXXX")" || _fail "错误：无法在 ${parent_dir} 创建暂存目录"
+    archive="${stage_dir}/x-ui-linux-$(arch).tar.gz"
+    "${curl_cmd[@]}" -fLRo "${archive}" "https://github.com/lxffuq/3x-ui/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz" 2> /dev/null
     if [[ $? -ne 0 ]]; then
         _fail "错误：下载 x-ui 失败，请确保服务器可以访问 GitHub"
     fi
-    if [[ ! -s ${xui_folder}-linux-$(arch).tar.gz ]]; then
-        rm ${xui_folder}-linux-$(arch).tar.gz -f > /dev/null 2>&1
+    if [[ ! -s "${archive}" ]]; then
         _fail "错误：下载的 x-ui 发布包为空，请确保服务器可以访问 GitHub"
     fi
-    # Releases publish <asset>.sha256 next to each archive. A mismatch or a
-    # failed sidecar download aborts the update; only a 404 (releases
-    # predating the sidecar) is tolerated with a warning.
-    archive="${xui_folder}-linux-$(arch).tar.gz"
-    rm -f "${archive}.sha256"
-    sidecar_code=$(${curl_bin} -sL --retry 3 --retry-delay 3 --connect-timeout 15 --max-time 60 -o "${archive}.sha256" -w '%{http_code}' "https://github.com/lxffuq/3x-ui/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz.sha256" 2> /dev/null)
-    if [[ "${sidecar_code}" == "200" ]]; then
-        expected_sha256=$(awk 'NR == 1 {print $1}' "${archive}.sha256")
-        actual_sha256=$(sha256sum "${archive}" | awk '{print $1}')
-        rm -f "${archive}.sha256"
-        if [[ ! "${expected_sha256}" =~ ^[0-9a-f]{64}$ || "${expected_sha256}" != "${actual_sha256}" ]]; then
-            rm -f "${archive}"
-            _fail "错误：$(basename "${archive}") 校验和不匹配：应为 ${expected_sha256:-<none>}，实际为 ${actual_sha256}"
-        fi
-        echo -e "${green}校验和验证通过：${actual_sha256}${plain}"
-    elif [[ "${sidecar_code}" == "404" ]]; then
-        rm -f "${archive}.sha256"
-        echo -e "${yellow}此版本未发布校验和，跳过验证${plain}"
-    else
-        rm -f "${archive}.sha256" "${archive}"
-        _fail "错误：下载 x-ui-linux-$(arch).tar.gz 的校验和失败（HTTP ${sidecar_code}）"
+    verify_release_checksum "https://github.com/lxffuq/3x-ui/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz" "${archive}" "${requested_tag}" || _fail "错误：发布包校验和验证失败。当前安装未受影响。"
+
+    # Extract and verify the release archive in staging BEFORE stopping or
+    # modifying the live installation, so corrupt downloads never brick the panel.
+    echo -e "${green}正在验证新版 x-ui 发布包...${plain}"
+    if ! tar -xzf "${archive}" -C "${stage_dir}" > /dev/null 2>&1; then
+        _fail "错误：解压 x-ui 发布包失败。当前安装未受影响。"
+    fi
+    rm -f "${archive}"
+    if [[ -L "${stage_dir}/x-ui" || ! -d "${stage_dir}/x-ui" ]] ||
+        ! is_nonempty_regular_file "${stage_dir}/x-ui/x-ui" ||
+        ! is_nonempty_regular_file "${stage_dir}/x-ui/x-ui.sh"; then
+        _fail "错误：解压后的发布包必须包含真实的 x-ui 目录，以及非空的普通文件 x-ui 和 x-ui.sh。当前安装未受影响。"
     fi
 
     # Download everything before x-ui stops, because its Xray and any panel egress bridge
@@ -565,18 +631,16 @@ update_x-ui() {
         echo -e "${green}正在下载启动单元 x-ui.rc...${plain}"
         xui_rc_temp="/etc/init.d/x-ui.tmp.$$"
         rm -f "${xui_rc_temp}"
-        ${curl_bin} -fLRo "${xui_rc_temp}" "https://raw.githubusercontent.com/MHSanaei/3x-ui/${script_ref}/x-ui.rc" > /dev/null 2>&1
+        "${curl_cmd[@]}" -fLRo "${xui_rc_temp}" "https://raw.githubusercontent.com/MHSanaei/3x-ui/${script_ref}/x-ui.rc" > /dev/null 2>&1
         if [[ $? -ne 0 ]]; then
-            rm -f "${xui_rc_temp}" "${archive}"
             _fail "错误：下载启动单元 x-ui.rc 失败，请确保服务器可以访问 GitHub"
         fi
         if [[ ! -s "${xui_rc_temp}" ]]; then
-            rm -f "${xui_rc_temp}" "${archive}"
             _fail "错误：下载的启动单元 x-ui.rc 为空，请确保服务器可以访问 GitHub"
         fi
     fi
 
-    if [[ -e ${xui_folder}/ ]]; then
+    if [[ -e "${xui_folder}/" ]]; then
         echo -e "${green}正在停止 x-ui...${plain}"
         # Keep the stopped, disabled unit in place so an update can be retried
         # if migration fails before the replacement unit is installed.
@@ -585,7 +649,6 @@ update_x-ui() {
                 rc-service x-ui stop > /dev/null 2>&1
                 rc-update del x-ui > /dev/null 2>&1
             else
-                rm x-ui-linux-$(arch).tar.gz -f > /dev/null 2>&1
                 _fail "错误：x-ui 服务单元未安装。"
             fi
         else
@@ -593,7 +656,6 @@ update_x-ui() {
                 systemctl stop x-ui > /dev/null 2>&1
                 systemctl disable x-ui > /dev/null 2>&1
             else
-                rm x-ui-linux-$(arch).tar.gz -f > /dev/null 2>&1
                 _fail "错误：x-ui systemd 单元未安装。"
             fi
         fi
@@ -604,39 +666,36 @@ update_x-ui() {
         pkill -f 'mtg-linux-[^ ]* run ' > /dev/null 2>&1 || true
         pkill -f 'tuic-server.*-c .*bin/tuic/tuic_[0-9]+\.json' > /dev/null 2>&1 || true
         echo -e "${green}正在删除旧版 x-ui...${plain}"
-        rm ${xui_folder} -f > /dev/null 2>&1
         local template
         for template in x-ui.service x-ui.service.debian x-ui.service.arch x-ui.service.rhel; do
             if [[ ! "${xui_folder}/${template}" -ef "${xui_service}/x-ui.service" ]]; then
                 rm -f "${xui_folder}/${template}" > /dev/null 2>&1
             fi
         done
-        rm ${xui_folder}/x-ui -f > /dev/null 2>&1
-        rm ${xui_folder}/x-ui.sh -f > /dev/null 2>&1
+        rm -f "${xui_folder}/x-ui" > /dev/null 2>&1
+        rm -f "${xui_folder}/x-ui.sh" > /dev/null 2>&1
         echo -e "${green}正在删除旧版 mtg...${plain}"
-        rm ${xui_folder}/bin/mtg-linux-$(arch) -f > /dev/null 2>&1
+        rm -f "${xui_folder}/bin/mtg-linux-$(arch)" > /dev/null 2>&1
         echo -e "${green}正在删除旧版 xray...${plain}"
-        rm ${xui_folder}/bin/xray-linux-$(arch) -f > /dev/null 2>&1
+        rm -f "${xui_folder}/bin/xray-linux-$(arch)" > /dev/null 2>&1
         echo -e "${green}正在删除旧的 README 和 LICENSE 文件...${plain}"
-        rm ${xui_folder}/bin/README.md -f > /dev/null 2>&1
-        rm ${xui_folder}/bin/LICENSE -f > /dev/null 2>&1
-        rm ${xui_folder}/bin/tuic-server -f > /dev/null 2>&1
-        rm ${xui_folder}/bin/tuic -rf > /dev/null 2>&1
+        rm -f "${xui_folder}/bin/README.md" > /dev/null 2>&1
+        rm -f "${xui_folder}/bin/LICENSE" > /dev/null 2>&1
+        rm -f "${xui_folder}/bin/tuic-server" > /dev/null 2>&1
+        rm -rf "${xui_folder}/bin/tuic" > /dev/null 2>&1
     else
-        rm x-ui-linux-$(arch).tar.gz -f > /dev/null 2>&1
         _fail "错误：x-ui 未安装。"
     fi
 
     echo -e "${green}正在安装新版 x-ui...${plain}"
-    tar zxvf x-ui-linux-$(arch).tar.gz > /dev/null 2>&1
-    if [[ $? -ne 0 ]]; then
-        rm x-ui-linux-$(arch).tar.gz -f > /dev/null 2>&1
-        _fail "错误：解压 x-ui 发布包失败——旧安装已被删除，在问题解决前面板将无法启动；请再次运行更新"
+    # Tar replaces colliding entries (including running binaries and symlinks).
+    # pipefail catches an archive producer failure as well as extraction failure.
+    if ! (set -o pipefail; tar -cf - -C "${stage_dir}/x-ui" . | tar -xf - -C "${xui_folder}"); then
+        _fail "错误：无法将暂存的 x-ui 文件应用到 ${xui_folder}"
     fi
-    rm x-ui-linux-$(arch).tar.gz -f > /dev/null 2>&1
-    cd x-ui > /dev/null 2>&1
-    if [[ $? -ne 0 || ! -s x-ui ]]; then
-        _fail "错误：解压后的 x-ui 压缩包中缺少 x-ui 二进制文件——旧安装已被删除，在问题解决前面板将无法启动；请再次运行更新"
+    cd "${xui_folder}" || _fail "错误：无法进入 ${xui_folder}"
+    if ! is_nonempty_regular_file x-ui || ! is_nonempty_regular_file x-ui.sh; then
+        _fail "错误：${xui_folder} 中已安装的 x-ui 二进制文件或 x-ui.sh 无效"
     fi
     chmod +x x-ui > /dev/null 2>&1
 
@@ -661,19 +720,20 @@ update_x-ui() {
 
     # The archive's x-ui.sh is built from the same commit as the binary.
     echo -e "${green}正在安装 x-ui.sh 脚本...${plain}"
-    local xui_script_temp="/usr/bin/x-ui-temp.$$"
+    xui_script_temp="/usr/bin/x-ui-temp.$$"
     if ! cp -f x-ui.sh "${xui_script_temp}" || ! mv -f "${xui_script_temp}" /usr/bin/x-ui; then
         rm -f "${xui_script_temp}"
         _fail "错误：安装 x-ui.sh 脚本失败"
     fi
 
-    chmod +x ${xui_folder}/x-ui.sh > /dev/null 2>&1
+    xui_script_temp=""
+    chmod +x "${xui_folder}/x-ui.sh" > /dev/null 2>&1
     chmod +x /usr/bin/x-ui > /dev/null 2>&1
     # The fork's x-ui.sh carries the Chinese terminal; prefer it over the
     # archive copy, but never fail the update when it is unreachable.
     xui_fork_temp="/usr/bin/x-ui-fork.$$"
     rm -f "${xui_fork_temp}"
-    if ${curl_bin} -fLR --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 60 -o "${xui_fork_temp}" "https://raw.githubusercontent.com/lxffuq/3x-ui/main/x-ui.sh" > /dev/null 2>&1 && [[ -s "${xui_fork_temp}" ]]; then
+    if "${curl_cmd[@]}" -fLR --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 60 -o "${xui_fork_temp}" "https://raw.githubusercontent.com/lxffuq/3x-ui/main/x-ui.sh" > /dev/null 2>&1 && [[ -s "${xui_fork_temp}" ]]; then
         mv -f "${xui_fork_temp}" /usr/bin/x-ui
         chmod +x /usr/bin/x-ui
         echo -e "${green}已使用中文版 x-ui.sh 菜单脚本。${plain}"
@@ -708,6 +768,7 @@ update_x-ui() {
             rm -f "${xui_rc_temp}"
             _fail "错误：安装启动单元 x-ui.rc 失败"
         fi
+        xui_rc_temp=""
         chmod +x /etc/init.d/x-ui > /dev/null 2>&1
         chown root:root /etc/init.d/x-ui > /dev/null 2>&1
         rc-update add x-ui > /dev/null 2>&1
@@ -801,6 +862,7 @@ update_x-ui() {
 }
 
 echo -e "${green}正在运行...${plain}"
+prepare_update_environment
 require_writable_update_paths
 install_base
 update_x-ui $1

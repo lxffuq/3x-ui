@@ -894,11 +894,13 @@ legacy_version() {
         echo "面板版本不能为空。正在退出。"
         exit 1
     fi
-    # Use the entered panel version in the download link
-    install_command="bash <(curl -Ls "https://raw.githubusercontent.com/lxffuq/3x-ui/main/install.sh") v$tag_version"
+    if [[ ! "$tag_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$ ]]; then
+        echo -e "${red}面板版本格式无效：${tag_version}${plain}"
+        exit 1
+    fi
 
-    echo "正在下载并安装面板版本 $tag_version..."
-    eval $install_command
+    echo "正在下载并安装面板版本 ${tag_version}..."
+    bash <(curl -Ls "https://raw.githubusercontent.com/lxffuq/3x-ui/main/install.sh") "v${tag_version}"
 }
 
 # Function to handle the deletion of the script file
@@ -2026,7 +2028,9 @@ toggle_ping() {
     for file in before.rules before6.rules; do
         [[ -f "${ufw_rules_folder}/${file}" ]] || continue
         rule=$(ufw_ping_rule "${file}")
-        sed -i -E "s/^(${rule}) (ACCEPT|DROP)([[:space:]]*)$/\1 ${target}\3/" "${ufw_rules_folder}/${file}"
+        # -i.bak, not a bare -i: BSD sed takes the argument after -i as the backup suffix.
+        sed -E -i.bak "s/^(${rule}) (ACCEPT|DROP)([[:space:]]*)$/\1 ${target}\3/" "${ufw_rules_folder}/${file}"
+        rm -f "${ufw_rules_folder}/${file}.bak"
         if [[ "$(ufw_ping_target "${file}")" != "${target}" ]]; then
             LOGE "无法更新 ${ufw_rules_folder}/${file} 中的 echo-request 规则。"
             failed=1
@@ -2209,7 +2213,7 @@ ssl_cert_issue_main() {
                 echo "现有域名："
                 echo "$domains"
                 read -rp "请从列表中输入要吊销并删除证书的域名：" domain
-                if echo "$domains" | grep -qw "$domain"; then
+                if [[ -n "$domain" ]] && printf '%s\n' "$domains" | grep -Fxq -- "$domain"; then
                     # The IP-cert flow (option 6) stores files under /root/cert/ip, but acme.sh
                     # tracks the cert under the actual IP address(es). Resolve those so renewal
                     # state is torn down too; otherwise the acme.sh cron re-creates the deleted cert.
@@ -2224,15 +2228,16 @@ ssl_cert_issue_main() {
                         acme_ids=$(~/.acme.sh/acme.sh --list 2> /dev/null | awk 'NR>1 {print $1}' | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$|:')
                     fi
                     for id in ${acme_ids}; do
+                        [[ -n "${id}" ]] || continue
                         # Best-effort revoke at the CA, then drop acme.sh renewal tracking.
                         ~/.acme.sh/acme.sh --revoke -d "${id}" 2> /dev/null
                         ~/.acme.sh/acme.sh --remove -d "${id}" 2> /dev/null
                         # --remove leaves the cert files on disk, so delete the state dirs (RSA + ECC).
-                        rm -rf ~/.acme.sh/"${id}" ~/.acme.sh/"${id}_ecc"
+                        rm -rf -- ~/.acme.sh/"${id}" ~/.acme.sh/"${id}_ecc"
                     done
                     # Delete the local certificate files for this domain.
                     if [[ "${domain}" != "ip" || ! -d /root/cert/ip/.xui-ip-ssl ]]; then
-                        rm -rf "/root/cert/${domain}"
+                        rm -rf -- "/root/cert/${domain}"
                     fi
                     LOGI "已吊销并删除域名 ${domain} 的证书"
 
@@ -2258,7 +2263,7 @@ ssl_cert_issue_main() {
                 echo "现有域名："
                 echo "$domains"
                 read -rp "请从列表中输入要续期 SSL 证书的域名：" domain
-                if echo "$domains" | grep -qw "$domain"; then
+                if [[ -n "$domain" ]] && printf '%s\n' "$domains" | grep -Fxq -- "$domain"; then
                     if [[ "$domain" == ip && -f /root/cert/ip/.xui-ip-ssl/current/config ]]; then
                         if ip_ssl_scheduled /root/cert/ip renew-force; then
                             LOGI "IP 证书已续期。"
@@ -2266,7 +2271,7 @@ ssl_cert_issue_main() {
                             LOGE "IP 证书续期失败。"
                         fi
                     else
-                        ~/.acme.sh/acme.sh --renew -d ${domain} --force
+                        ~/.acme.sh/acme.sh --renew -d "${domain}" --force
                         LOGI "已强制续期域名 $domain 的证书"
                     fi
                 else
@@ -2333,7 +2338,7 @@ ssl_cert_issue_main() {
                 echo "$domains"
                 read -rp "请选择要设置面板路径的域名：" domain
 
-                if echo "$domains" | grep -qw "$domain"; then
+                if [[ -n "$domain" ]] && printf '%s\n' "$domains" | grep -Fxq -- "$domain"; then
                     local webCertFile="/root/cert/${domain}/fullchain.pem"
                     local webKeyFile="/root/cert/${domain}/privkey.pem"
 
@@ -3707,7 +3712,14 @@ SSH_port_forwarding() {
                 config_listenIP="127.0.0.1"
                 [[ "$listen_choice" == "2" ]] && read -rp "请输入要监听的自定义 IP：" config_listenIP
 
-                ${xui_folder}/x-ui setting -listenIP "${config_listenIP}" > /dev/null 2>&1
+                local set_output set_status=0
+                set_output=$(${xui_folder}/x-ui setting -listenIP "${config_listenIP}" 2>&1) || set_status=$?
+                # The CLI refuses an address this server does not have, or one an inbound holds.
+                if [[ "$set_status" != 0 ]] || ! grep -Fxq "listen ${config_listenIP} set successfully" <<< "${set_output}"; then
+                    echo "${set_output}"
+                    LOGE "监听 IP 未设置。"
+                    return 1
+                fi
                 echo -e "${green}监听 IP 已设置为 ${config_listenIP}。${plain}"
                 echo -e "\n${green}SSH 端口转发配置：${plain}"
                 echo -e "标准 SSH 命令："
@@ -3723,15 +3735,16 @@ SSH_port_forwarding() {
             fi
             ;;
         2)
-            local cleared
-            cleared=$(${xui_folder}/x-ui setting -listenIP 0.0.0.0 2>&1)
+            local cleared clear_status=0
+            cleared=$(${xui_folder}/x-ui setting -listenIP 0.0.0.0 2>&1) || clear_status=$?
             # Listening on every address is refused when an inbound holds the panel's port on one.
-            if grep -Fxq "listen 0.0.0.0 set successfully" <<< "${cleared}"; then
+            if [[ "$clear_status" == 0 ]] && grep -Fxq "listen 0.0.0.0 set successfully" <<< "${cleared}"; then
                 echo -e "${green}监听 IP 已清除。${plain}"
                 restart
             else
                 echo "${cleared}"
                 LOGE "监听 IP 未清除。"
+                return 1
             fi
             ;;
         0)

@@ -1683,7 +1683,8 @@ prompt_and_setup_ssl() {
             echo -e "${green}✓ 自定义证书路径已应用。${plain}"
             echo -e "${yellow}提示：您需要负责在外部续期这些文件。${plain}"
 
-            systemctl restart x-ui > /dev/null 2>&1 || rc-service x-ui restart > /dev/null 2>&1
+            # A failed restart is an ordinary (1) failure; 2 is reserved for the loopback bind below.
+            systemctl restart x-ui > /dev/null 2>&1 || rc-service x-ui restart > /dev/null 2>&1 || return 1
             ;;
         4)
             echo ""
@@ -1705,9 +1706,16 @@ prompt_and_setup_ssl() {
                 read -rp "仅将面板绑定到 127.0.0.1？（推荐——强制使用 SSH 隧道 / 反向代理访问）[y/N]：" bind_local
             fi
             if [[ "$bind_local" == "y" || "$bind_local" == "Y" ]]; then
-                ${xui_folder}/x-ui setting -listenIP "127.0.0.1" > /dev/null 2>&1
+                local listen_output listen_status=0
+                listen_output=$("${xui_folder}/x-ui" setting -listenIP "127.0.0.1" 2>&1) || listen_status=$?
+                if [[ "$listen_status" != 0 ]] || ! grep -Fxq "listen 127.0.0.1 set successfully" <<< "$listen_output"; then
+                    printf '%s\n' "$listen_output"
+                    echo -e "${red}无法将面板监听 IP 设为 127.0.0.1，安装在此停止，x-ui 服务保持停止状态。请修复上面的错误后重新运行安装程序。${plain}" >&2
+                    # 2, not 1: a failed certificate (1) must not abort the install; this must.
+                    return 2
+                fi
                 SSL_HOST="127.0.0.1"
-                echo -e "${green}✓ 面板已仅绑定到 127.0.0.1，无法从公网访问。${plain}"
+                echo -e "${green}✓ 面板监听 IP 已设为 127.0.0.1。服务启动后无法直接从公网访问；仍可通过反向代理对外提供访问。${plain}"
                 echo ""
                 echo -e "${green}SSH 端口转发——通过以下方式从本地机器打开面板：${plain}"
                 echo -e "  标准 SSH 命令："
@@ -1938,7 +1946,7 @@ EOF
             echo -e "${yellow}Let's Encrypt 现在同时支持域名和 IP 地址！${plain}"
             echo ""
 
-            prompt_and_setup_ssl "${config_port}" "${config_webBasePath}" "${server_ip}"
+            prompt_and_setup_ssl "${config_port}" "${config_webBasePath}" "${server_ip}" || [[ $? != 2 ]] || return 2
 
             # Retrieve the API token for display
             local config_apiToken=$(${xui_folder}/x-ui setting -getApiToken | grep -Eo 'apiToken: .+' | awk '{print $2}')
@@ -2013,7 +2021,7 @@ EOF
                 echo -e "${green}═══════════════════════════════════════════${plain}"
                 echo -e "${yellow}Let's Encrypt 现在同时支持域名和 IP 地址！${plain}"
                 echo ""
-                prompt_and_setup_ssl "${existing_port}" "${config_webBasePath}" "${server_ip}"
+                prompt_and_setup_ssl "${existing_port}" "${config_webBasePath}" "${server_ip}" || [[ $? != 2 ]] || return 2
                 echo -e "${green}访问地址：  ${SSL_SCHEME}://${SSL_HOST}:${existing_port}/${config_webBasePath}${plain}"
             else
                 # If a cert already exists, just show the access URL
@@ -2054,12 +2062,13 @@ EOF
             echo -e "${green}═══════════════════════════════════════════${plain}"
             echo -e "${yellow}Let's Encrypt 现在同时支持域名和 IP 地址！${plain}"
             echo ""
-            prompt_and_setup_ssl "${existing_port}" "${existing_webBasePath}" "${server_ip}"
+            prompt_and_setup_ssl "${existing_port}" "${existing_webBasePath}" "${server_ip}" || [[ $? != 2 ]] || return 2
             echo -e "${green}访问地址：  ${SSL_SCHEME}://${SSL_HOST}:${existing_port}/${existing_webBasePath}${plain}"
         else
             echo -e "${green}SSL 证书已配置，无需操作。${plain}"
         fi
     fi
+    return 0 # only the explicit loopback failure above may return 2
 }
 
 xui_env_file_path() {
@@ -2292,32 +2301,43 @@ resolve_latest_tag() {
     curl -Ls --retry 5 --retry-delay 3 --connect-timeout 15 --max-time 60 "https://api.github.com/repos/lxffuq/3x-ui/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/'
 }
 
-# Releases publish <asset>.sha256 next to each archive. A mismatch or a failed
-# sidecar download aborts the install; only a 404 (releases predating the
-# sidecar) is tolerated with a warning.
+# Legacy pinned releases may genuinely lack a checksum. Bound the numeric
+# components before bash arithmetic to avoid accepting overflowing tags.
+is_legacy_checksum_tag() {
+    [[ "$1" =~ ^v?([0-9]{1,6})\.([0-9]{1,6})(\.[0-9]{1,6})?([.-][0-9A-Za-z.-]+)?$ ]] &&
+        (( 10#${BASH_REMATCH[1]} < 3 || (10#${BASH_REMATCH[1]} == 3 && 10#${BASH_REMATCH[2]} < 8) ))
+}
+
 verify_release_checksum() {
-    local url="$1" file="$2" sums="$2.sha256" code expected actual
+    local url="$1" file="$2" tag="${3:-}" sums="$2.sha256" code expected actual curl_rc=0
     rm -f "${sums}"
-    code=$(curl -sL --retry 3 --retry-delay 3 --connect-timeout 15 --max-time 60 -o "${sums}" -w '%{http_code}' "${url}.sha256")
-    if [[ "${code}" == "404" ]]; then
-        rm -f "${sums}"
-        echo -e "${yellow}此版本未发布校验和，跳过验证${plain}"
+    code=$(curl -sL --retry 3 --retry-delay 3 --connect-timeout 15 --max-time 60 -o "${sums}" -w '%{http_code}' "${url}.sha256") || curl_rc=$?
+    if [[ "${code}" == "200" ]] && { [[ "$curl_rc" -eq 0 ]] || [[ -s "${sums}" ]]; }; then
+        expected=$(awk 'NR == 1 {print $1}' "${sums}")
+        actual=$(sha256sum "${file}" | awk '{print $1}')
+        if [[ ! "${expected}" =~ ^[0-9a-f]{64}$ || "${expected}" != "${actual}" ]]; then
+            rm -f "${sums}" "${file}"
+            echo -e "${red}$(basename "${file}") 的校验和不匹配：预期为 ${expected:-<none>}，实际为 ${actual}${plain}"
+            return 1
+        fi
+        if [[ "$curl_rc" -eq 0 ]]; then
+            rm -f "${sums}"
+            echo -e "${green}校验和验证通过：${actual}${plain}"
+            return 0
+        fi
+    fi
+    rm -f "${sums}"
+    if [[ "$curl_rc" -eq 0 && "${code}" == "404" ]] && is_legacy_checksum_tag "${tag}"; then
+        echo -e "${yellow}旧版 ${tag}（v3.8.0 之前）未发布校验和，跳过验证${plain}"
         return 0
     fi
-    if [[ "${code}" != "200" ]]; then
-        rm -f "${sums}" "${file}"
-        echo -e "${red}下载 $(basename "${file}") 的校验和失败（HTTP ${code}）${plain}"
-        exit 1
+    if [[ "${XUI_ALLOW_UNVERIFIED_UPDATE:-}" == "true" ]]; then
+        echo -e "${yellow}无法验证 $(basename "${file}") 的校验和（HTTP ${code}，curl 退出码 ${curl_rc}）；因 XUI_ALLOW_UNVERIFIED_UPDATE=true 继续${plain}"
+        return 0
     fi
-    expected=$(awk 'NR == 1 {print $1}' "${sums}")
-    actual=$(sha256sum "${file}" | awk '{print $1}')
-    rm -f "${sums}"
-    if [[ ! "${expected}" =~ ^[0-9a-f]{64}$ || "${expected}" != "${actual}" ]]; then
-        rm -f "${file}"
-        echo -e "${red}$(basename "${file}") 的校验和不匹配：预期为 ${expected:-<none>}，实际为 ${actual}${plain}"
-        exit 1
-    fi
-    echo -e "${green}校验和验证通过：${actual}${plain}"
+    rm -f "${file}"
+    echo -e "${red}验证 $(basename "${file}") 的校验和失败（HTTP ${code}，curl 退出码 ${curl_rc}）。设置 XUI_ALLOW_UNVERIFIED_UPDATE=true 可跳过。${plain}"
+    return 1
 }
 
 # Older tags predate some of these files (x-ui.rc arrived in v2.8.4). Serving
@@ -2337,33 +2357,101 @@ require_repo_files() {
     done
 }
 
+# Resolve the existing parent and reject relative paths and the filesystem root.
+normalize_xui_folder() {
+    local folder="$1" parent name resolved
+    while [[ "$folder" == */ && "$folder" != "/" ]]; do folder="${folder%/}"; done
+    [[ "$folder" == /* && "$folder" != "/" ]] || return 1
+    name="${folder##*/}"
+    [[ "$name" != "." && "$name" != ".." ]] || return 1
+    parent="${folder%/*}"
+    parent="$(cd -- "${parent:-/}" && pwd -P)" || return 1
+    folder="${parent%/}/${name}"
+    if [[ -d "$folder" ]]; then
+        resolved="$(cd -- "$folder" && pwd -P)" || return 1
+        [[ "$resolved" != "/" ]] || return 1
+    fi
+    printf '%s\n' "$folder"
+}
+
+is_nonempty_regular_file() {
+    [[ ! -L "$1" && -f "$1" && -s "$1" ]]
+}
+
+# Staging and temporary downloads are disposable. A backup may be the only
+# remaining copy of custom files, so retain it on every failed installation.
+_cleanup_install_exit() {
+    local code=$?
+    [[ -z "${install_stage:-}" ]] || rm -rf -- "${install_stage}"
+    [[ -z "${xui_script_temp:-}" ]] || rm -f -- "${xui_script_temp}"
+    [[ -z "${xui_rc_temp:-}" ]] || rm -f -- "${xui_rc_temp}"
+    if [[ "$code" -ne 0 ]]; then
+        if [[ -n "${custom_bin_backup:-}" && -d "${custom_bin_backup}" ]]; then
+            echo -e "${yellow}自定义 bin 备份保留在 ${custom_bin_backup}${plain}" >&2
+        fi
+        if [[ "${restore_old_service:-}" == "true" ]] &&
+            { [[ "${backup_moving:-}" != "true" ]] ||
+                [[ -d "${xui_folder}/bin" && ! -e "${custom_bin_backup}/bin" && ! -L "${custom_bin_backup}/bin" ]]; }; then
+            if [[ "$release" == "alpine" ]]; then
+                rc-service x-ui start || echo "无法重启之前的 x-ui 服务" >&2
+            else
+                systemctl start x-ui || echo "无法重启之前的 x-ui 服务" >&2
+            fi
+        fi
+    fi
+}
+
 install_x-ui() {
-    cd ${xui_folder%/x-ui}/
+    load_xui_env
+    xui_folder="$(normalize_xui_folder "${XUI_MAIN_FOLDER-$xui_folder}")" || {
+        echo -e "${red}XUI_MAIN_FOLDER 无效${plain}"
+        exit 1
+    }
+    local install_parent
+    install_parent="$(dirname "${xui_folder}")"
+    cd "${install_parent}" || {
+        echo -e "${red}无法进入安装父目录：${install_parent}${plain}"
+        exit 1
+    }
     local fail2ban_mode=install
     if [[ -x "${xui_folder}/x-ui" ]]; then
         fail2ban_mode=update
     fi
-    load_xui_env
+    local archive
+    install_stage=""
+    custom_bin_backup=""
+    xui_script_temp=""
+    xui_rc_temp=""
+    restore_old_service=false
+    backup_moving=false
+    trap _cleanup_install_exit EXIT
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
+    install_stage="$(mktemp -d "${install_parent}/.x-ui-install-stage.XXXXXX")" || {
+        echo -e "${red}无法创建安装暂存目录${plain}"
+        exit 1
+    }
+    archive="${install_stage}/x-ui-linux-$(arch).tar.gz"
 
     # Download resources
     if [ $# == 0 ]; then
         tag_version=$(resolve_latest_tag)
-        if [[ ! -n "$tag_version" ]]; then
+        if [[ -z "$tag_version" ]]; then
             echo -e "${red}获取 x-ui 版本失败，可能是由于 GitHub API 限制，请稍后再试${plain}"
             exit 1
         fi
         echo -e "已获取 x-ui 最新版本：${tag_version}，开始安装…"
-        curl -fLR --retry 5 --retry-delay 3 --connect-timeout 15 --speed-limit 1 --speed-time 300 -o ${xui_folder}-linux-$(arch).tar.gz https://github.com/lxffuq/3x-ui/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz
+        curl -fLR --retry 5 --retry-delay 3 --connect-timeout 15 --speed-limit 1 --speed-time 300 -o "${archive}" "https://github.com/lxffuq/3x-ui/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz"
         if [[ $? -ne 0 ]]; then
             echo -e "${red}下载 x-ui 失败，请确保您的服务器可以访问 GitHub ${plain}"
             exit 1
         fi
-        if [[ ! -s ${xui_folder}-linux-$(arch).tar.gz ]]; then
-            rm ${xui_folder}-linux-$(arch).tar.gz -f
+        if [[ ! -s "${archive}" ]]; then
+            rm -f "${archive}"
             echo -e "${red}下载的 x-ui 发布压缩包为空${plain}"
             exit 1
         fi
-        verify_release_checksum "https://github.com/lxffuq/3x-ui/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz" "${xui_folder}-linux-$(arch).tar.gz"
+        verify_release_checksum "https://github.com/lxffuq/3x-ui/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz" "${archive}" "latest" || exit 1
     else
         tag_version=$1
         # The rolling dev channel ships under a fixed, non-semver tag that is
@@ -2384,17 +2472,17 @@ install_x-ui() {
 
         url="https://github.com/lxffuq/3x-ui/releases/download/${tag_version}/x-ui-linux-$(arch).tar.gz"
         echo -e "开始安装 x-ui ${tag_version}"
-        curl -fLR --retry 5 --retry-delay 3 --connect-timeout 15 --speed-limit 1 --speed-time 300 -o ${xui_folder}-linux-$(arch).tar.gz ${url}
+        curl -fLR --retry 5 --retry-delay 3 --connect-timeout 15 --speed-limit 1 --speed-time 300 -o "${archive}" "${url}"
         if [[ $? -ne 0 ]]; then
             echo -e "${red}下载 x-ui ${tag_version} 失败，请检查该版本是否存在 ${plain}"
             exit 1
         fi
-        if [[ ! -s ${xui_folder}-linux-$(arch).tar.gz ]]; then
-            rm ${xui_folder}-linux-$(arch).tar.gz -f
+        if [[ ! -s "${archive}" ]]; then
+            rm -f "${archive}"
             echo -e "${red}下载的 x-ui 发布压缩包为空${plain}"
             exit 1
         fi
-        verify_release_checksum "${url}" "${xui_folder}-linux-$(arch).tar.gz"
+        verify_release_checksum "${url}" "${archive}" "${tag_version}" || exit 1
     fi
     # x-ui.sh, x-ui.rc and the unit files must come from the same release as
     # the binary; only the rolling dev build tracks main.
@@ -2406,31 +2494,55 @@ install_x-ui() {
     # they are checked at that point instead of here.
     local required_files=("x-ui.sh")
     [[ $release == "alpine" ]] && required_files+=("x-ui.rc")
-    # Fork: no release tags exist, so the menu script tracks main (probing is skipped for main).
+    # Fork: the menu script tracks the fork's main (probing is skipped for main).
     require_repo_files "main" "${required_files[@]}"
-    local xui_script_temp="/usr/bin/x-ui-temp.$$"
+    xui_script_temp="/usr/bin/x-ui-temp.$$"
     rm -f "${xui_script_temp}"
     # Fork note: this fork has no release tags, so the menu script (which
     # carries the Chinese terminal) always tracks the fork's main branch.
     curl -fLRo "${xui_script_temp}" "https://raw.githubusercontent.com/lxffuq/3x-ui/main/x-ui.sh"
     if [[ $? -ne 0 ]]; then
-        rm -f "${xui_script_temp}"
+        rm -f "${xui_script_temp}" "${archive}"
         echo -e "${red}下载 x-ui.sh 失败${plain}"
         exit 1
     fi
-    if [[ ! -s "${xui_script_temp}" ]]; then
-        rm -f "${xui_script_temp}"
+    if ! is_nonempty_regular_file "${xui_script_temp}"; then
+        rm -f "${xui_script_temp}" "${archive}"
         echo -e "${red}下载的 x-ui.sh 为空${plain}"
         exit 1
     fi
 
+    # Extract and verify the release archive in a staging directory BEFORE
+    # stopping or removing any existing installation, so a corrupt tarball
+    # leaves the previous installation and its bin/ untouched.
+    if ! tar -xzf "${archive}" -C "${install_stage}"; then
+        rm -rf "${install_stage}" "${archive}" "${xui_script_temp}"
+        echo -e "${red}解压 x-ui 发布包失败——之前的安装未受影响${plain}"
+        exit 1
+    fi
+    rm -f "${archive}"
+    if [[ -L "${install_stage}/x-ui" || ! -d "${install_stage}/x-ui" ]] ||
+        ! is_nonempty_regular_file "${install_stage}/x-ui/x-ui"; then
+        echo -e "${red}解压后的发布包必须包含真实的 x-ui 目录，以及非空的普通文件 x-ui 二进制文件——之前的安装未受影响${plain}"
+        exit 1
+    fi
+
     # Stop x-ui service and remove old resources
-    local custom_bin_backup=""
-    if [[ -e ${xui_folder}/ ]]; then
+    if [[ -e "${xui_folder}/" ]]; then
         if [[ $release == "alpine" ]]; then
-            rc-service x-ui stop
+            if rc-service x-ui status > /dev/null 2>&1; then
+                restore_old_service=true
+                rc-service x-ui stop || exit 1
+            else
+                rc-service x-ui stop
+            fi
         else
-            systemctl stop x-ui
+            if systemctl is-active --quiet x-ui; then
+                restore_old_service=true
+                systemctl stop x-ui || exit 1
+            else
+                systemctl stop x-ui
+            fi
         fi
         # Kill any leftover mtg (MTProto) sidecars. x-ui runs them outside its own
         # lifecycle, so on Linux a stale one can survive the stop and keep holding
@@ -2439,51 +2551,65 @@ install_x-ui() {
         pkill -f 'mtg-linux-[^ ]* run ' > /dev/null 2>&1 || true
         pkill -f 'tuic-server.*-c .*bin/tuic/tuic_[0-9]+\.json' > /dev/null 2>&1 || true
 
-        # bin/ is about to be wiped wholesale by the tar extraction below. The
-        # release only ships known assets (xray/mtg binaries, the bundled
-        # geoip*/geosite*.dat sets) -- anything else in bin/ was placed there
-        # by the admin (e.g. a hand-added custom geoip/geosite file referenced
-        # from a routing rule via "ext:<file>:<code>") and would otherwise be
-        # silently deleted on every update, breaking Xray at next start with
-        # "failed to open <file>: no such file or directory" for any routing
-        # rule that references it. Moved aside rather than copied: a rename
-        # on the same filesystem is atomic (no truncated file if disk space
-        # runs out mid-copy, unlike `cp`) and keeps the snapshot under
-        # /usr/local rather than a separate, possibly small/tmpfs $TMPDIR.
+        # bin/ is about to be replaced by the fresh staged tree below. Preserve
+        # any admin-placed files (e.g. custom geoip/geosite files) via an atomic
+        # rename on the same filesystem.
         if [[ -d "${xui_folder}/bin" ]]; then
-            custom_bin_backup="${xui_folder%/x-ui}/x-ui-bin-backup.$$"
-            rm -rf "${custom_bin_backup}"
-            if ! mv "${xui_folder}/bin" "${custom_bin_backup}"; then
-                custom_bin_backup=""
-                echo -e "${yellow}无法备份 bin/——其中的自定义文件在此次更新后将不会保留${plain}"
+            custom_bin_backup="$(mktemp -d "${install_parent}/x-ui-bin-backup.XXXXXX")" || exit 1
+            if [[ -L "${xui_folder}/bin" ]]; then
+                # Copy the linked directory contents before removing the old tree.
+                if ! cp -a "${xui_folder}/bin/." "${custom_bin_backup}/bin"; then
+                    echo -e "${red}无法备份链接的 bin/；安装已中止${plain}"
+                    exit 1
+                fi
+            else
+                backup_moving=true
+                if ! mv "${xui_folder}/bin" "${custom_bin_backup}/bin"; then
+                    # A failed rename normally leaves the live tree intact.
+                    if [[ -d "${xui_folder}/bin" && ! -e "${custom_bin_backup}/bin" && ! -L "${custom_bin_backup}/bin" ]]; then
+                        rmdir "${custom_bin_backup}"
+                        custom_bin_backup=""
+                        backup_moving=false
+                    else
+                        restore_old_service=false
+                    fi
+                    echo -e "${red}无法备份 bin/；安装已中止${plain}"
+                    exit 1
+                fi
             fi
         fi
-        # Sole cleanup path for the backup from here on -- covers both the
-        # two `exit 1`s below (extraction/binary-missing failures) and an
-        # interrupted update (Ctrl-C, signal) before the restore runs.
-        # Cleared once the restore below finishes normally.
-        trap '[[ -n "${custom_bin_backup}" ]] && rm -rf "${custom_bin_backup}"' EXIT INT TERM
-        rm ${xui_folder}/ -rf
+        restore_old_service=false
+        if ! rm -rf -- "${xui_folder}"; then
+            echo -e "${red}无法删除之前的 x-ui 目录树${plain}"
+            exit 1
+        fi
     fi
-
-    # Extract resources and set permissions
-    tar zxvf x-ui-linux-$(arch).tar.gz
-    if [[ $? -ne 0 ]]; then
-        rm x-ui-linux-$(arch).tar.gz -f
-        rm -f "${xui_script_temp}"
-        echo -e "${red}解压 x-ui 发布压缩包失败——之前的安装已被删除，在问题解决之前面板将无法启动；请尝试重新运行安装程序${plain}"
+    if [[ -e "${xui_folder}" || -L "${xui_folder}" ]]; then
+        echo -e "${red}安装目标仍存在：${xui_folder}${plain}"
         exit 1
     fi
-    rm x-ui-linux-$(arch).tar.gz -f
 
-    cd x-ui
-    if [[ $? -ne 0 || ! -s x-ui ]]; then
+    if ! mv "${install_stage}/x-ui" "${xui_folder}"; then
+        rm -rf "${install_stage}" "${xui_script_temp}"
+        echo -e "${red}无法将暂存的 x-ui 目录树移动到 ${xui_folder}${plain}"
+        exit 1
+    fi
+    rm -rf "${install_stage}"
+    install_stage=""
+
+    cd "${xui_folder}" || {
         rm -f "${xui_script_temp}"
-        echo -e "${red}解压的 x-ui 压缩包缺少 x-ui 二进制文件——之前的安装已被删除，在问题解决之前面板将无法启动；请尝试重新运行安装程序${plain}"
+        echo -e "${red}无法进入 ${xui_folder}${plain}"
+        exit 1
+    }
+    if ! is_nonempty_regular_file x-ui; then
+        echo -e "${red}已安装的 x-ui 二进制文件无效${plain}"
         exit 1
     fi
     chmod +x x-ui
-    chmod +x x-ui.sh
+    if [[ -f x-ui.sh ]]; then
+        chmod +x x-ui.sh
+    fi
 
     # Check the system's architecture and rename the file accordingly.
     # The panel binary maps GOARCH=arm to "arm32" (internal/xray/process.go),
@@ -2517,25 +2643,33 @@ install_x-ui() {
     # directory permissions.
     if [[ -n "${custom_bin_backup}" ]]; then
         local restored_custom_bin=()
+        local restore_list="${custom_bin_backup}/.restore-files"
+        if ! find "${custom_bin_backup}/bin" \( -type f -o -type l \) -print0 > "${restore_list}"; then
+            echo -e "${red}无法枚举 bin/ 中的自定义文件${plain}"
+            exit 1
+        fi
         while IFS= read -r -d '' f; do
-            local rel="${f#"${custom_bin_backup}"/}"
+            local rel="${f#"${custom_bin_backup}/bin"/}"
             case "${rel}" in
                 config.json | mtproto | mtproto/* | tuic | tuic/* | tuic-server | tuic-server-*) continue ;;
             esac
-            if [[ ! -e "bin/${rel}" ]]; then
-                mkdir -p "bin/$(dirname "${rel}")"
-                cp -a "${f}" "bin/${rel}"
+            if [[ ! -e "bin/${rel}" && ! -L "bin/${rel}" ]]; then
+                if ! mkdir -p "bin/$(dirname "${rel}")" || ! cp -a "${f}" "bin/${rel}"; then
+                    echo -e "${red}无法恢复 bin/ 中的自定义文件：${rel}${plain}"
+                    exit 1
+                fi
                 restored_custom_bin+=("${rel}")
             fi
-        done < <(find "${custom_bin_backup}" \( -type f -o -type l \) -print0)
-        rm -rf "${custom_bin_backup}"
-        custom_bin_backup=""
+        done < "${restore_list}"
+        if rm -rf -- "${custom_bin_backup}"; then
+            custom_bin_backup=""
+        else
+            echo -e "${yellow}自定义文件已恢复；备份仍保留在 ${custom_bin_backup}${plain}"
+        fi
         if [[ ${#restored_custom_bin[@]} -gt 0 ]]; then
             echo -e "${green}已恢复此版本未提供的 bin/ 中的自定义文件：${restored_custom_bin[*]}${plain}"
         fi
     fi
-    trap - EXIT INT TERM
-
     rm -f bin/tuic-server bin/tuic-server-* > /dev/null 2>&1 || true
     rm -rf bin/tuic > /dev/null 2>&1 || true
 
@@ -2546,9 +2680,13 @@ install_x-ui() {
         echo -e "${red}安装 x-ui.sh 失败${plain}"
         exit 1
     fi
+    xui_script_temp=""
     chmod +x /usr/bin/x-ui
     mkdir -p /var/log/x-ui
-    config_after_install
+    config_after_install || [[ $? != 2 ]] || {
+        echo -e "${red}错误：无法将面板限制为仅监听 127.0.0.1；停止安装。${plain}" >&2
+        exit 1
+    }
     if ! "${xui_folder}/x-ui" migrate; then
         echo -e "${red}错误：数据库迁移失败；停止安装。${plain}" >&2
         exit 1
@@ -2589,6 +2727,7 @@ install_x-ui() {
             echo -e "${red}安装 x-ui.rc 失败${plain}"
             exit 1
         fi
+        xui_rc_temp=""
         chmod +x /etc/init.d/x-ui
         rc-update add x-ui
         rc-service x-ui restart
