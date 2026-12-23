@@ -229,14 +229,14 @@ func TestMenuListenIP(t *testing.T) {
 		ok                                bool
 		want, notWant                     string
 	}{
-		{name: "set loopback through the real CLI", input: "1\n1\n", write: "write_127.0.0.1", restarts: 1, ok: true, want: "listen IP has been set to 127.0.0.1"},
-		{name: "foreign custom IP refused by the real CLI", input: "1\n2\n192.0.2.1\n", write: "write_192.0.2.1", want: "The listen IP was not set", notWant: "ssh -L"},
-		{name: "set: nonzero exit", input: "1\n1\n", mode: "fail", write: "write_127.0.0.1", want: "The listen IP was not set", notWant: "ssh -L"},
-		{name: "set: zero exit with an error line", input: "1\n1\n", mode: "zero", write: "write_127.0.0.1", want: "The listen IP was not set", notWant: "ssh -L"},
-		{name: "set: zero exit with no success line", input: "1\n1\n", mode: "silent", write: "write_127.0.0.1", want: "The listen IP was not set", notWant: "ssh -L"},
-		{name: "clear through the real CLI", input: "2\n", current: "127.0.0.1", write: "write_0.0.0.0", restarts: 1, ok: true, want: "Listen IP has been cleared"},
-		{name: "clear: nonzero exit", input: "2\n", mode: "fail", current: "127.0.0.1", write: "write_0.0.0.0", want: "The listen IP was not cleared"},
-		{name: "clear: zero exit with an error line", input: "2\n", mode: "zero", current: "127.0.0.1", write: "write_0.0.0.0", want: "The listen IP was not cleared"},
+		{name: "set loopback through the real CLI", input: "1\n1\n", write: "write_127.0.0.1", restarts: 1, ok: true, want: "监听 IP 已设置为 127.0.0.1"},
+		{name: "foreign custom IP refused by the real CLI", input: "1\n2\n192.0.2.1\n", write: "write_192.0.2.1", want: "监听 IP 未设置", notWant: "ssh -L"},
+		{name: "set: nonzero exit", input: "1\n1\n", mode: "fail", write: "write_127.0.0.1", want: "监听 IP 未设置", notWant: "ssh -L"},
+		{name: "set: zero exit with an error line", input: "1\n1\n", mode: "zero", write: "write_127.0.0.1", want: "监听 IP 未设置", notWant: "ssh -L"},
+		{name: "set: zero exit with no success line", input: "1\n1\n", mode: "silent", write: "write_127.0.0.1", want: "监听 IP 未设置", notWant: "ssh -L"},
+		{name: "clear through the real CLI", input: "2\n", current: "127.0.0.1", write: "write_0.0.0.0", restarts: 1, ok: true, want: "监听 IP 已清除"},
+		{name: "clear: nonzero exit", input: "2\n", mode: "fail", current: "127.0.0.1", write: "write_0.0.0.0", want: "监听 IP 未清除"},
+		{name: "clear: zero exit with an error line", input: "2\n", mode: "zero", current: "127.0.0.1", write: "write_0.0.0.0", want: "监听 IP 未清除"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -280,7 +280,7 @@ func TestInstallerLoopbackBind(t *testing.T) {
 			if countEvent(run.events, "write_127.0.0.1") != 1 {
 				t.Fatalf("events %q, want one loopback write", run.events)
 			}
-			claimed := strings.Contains(run.output, "Panel listen IP set to 127.0.0.1")
+			claimed := strings.Contains(run.output, "面板监听 IP 已设为 127.0.0.1")
 			restarted := countEvent(run.events, "systemctl_restart_x-ui") > 0
 			if tc.ok {
 				if run.status != 0 || !claimed || !restarted || !strings.Contains(run.output, "SSL_HOST=127.0.0.1") {

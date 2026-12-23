@@ -410,7 +410,7 @@ func TestInstallerSSLFailureKeepsServiceSetup(t *testing.T) {
 // failure (1), it must stop the install before the panel starts unrestricted.
 func TestInstallerLoopbackFailureStopsServiceSetup(t *testing.T) {
 	dir, out, err := runScriptConfig(t, "install.sh", "/a/", true, "loopback_failure", 1, true)
-	if err == nil || !strings.Contains(out, "could not be restricted to 127.0.0.1") {
+	if err == nil || !strings.Contains(out, "无法将面板限制为仅监听 127.0.0.1") {
 		t.Fatalf("a failed loopback write must stop the install: %v\n%s", err, out)
 	}
 	for name, want := range map[string]string{"lifecycle": "ssl\n", "restarts": ""} {

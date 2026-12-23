@@ -31,7 +31,7 @@ func TestVerifyReleaseChecksumPolicy(t *testing.T) {
 	}{
 		{
 			name: "v3.8.0 valid checksum passes", tag: "v3.8.0", httpCode: "200",
-			wantMsg: "Checksum verified:", keepAsset: true,
+			wantMsg: "校验和验证通过：", keepAsset: true,
 		},
 		{
 			name: "v3.7.0 HTTP 404 warns and continues", tag: "v3.7.0", httpCode: "404",
@@ -71,27 +71,27 @@ func TestVerifyReleaseChecksumPolicy(t *testing.T) {
 		},
 		{
 			name: "checksum mismatch always fails even with opt-in", tag: "v3.7.0", httpCode: "200",
-			allowEnv: "true", mismatch: true, wantFail: true, wantMsg: "Checksum mismatch",
+			allowEnv: "true", mismatch: true, wantFail: true, wantMsg: "的校验和不匹配",
 		},
 		{
 			name: "incomplete 404 cannot use the legacy exception", tag: "v3.7.0", httpCode: "404", curlRC: "28",
-			wantFail: true, wantMsg: "curl exit 28",
+			wantFail: true, wantMsg: "curl 退出码 28",
 		},
 		{
 			name: "incomplete 200 cannot establish verification", tag: "v3.8.0", httpCode: "200", curlRC: "56",
-			wantFail: true, wantMsg: "curl exit 56",
+			wantFail: true, wantMsg: "curl 退出码 56",
 		},
 		{
 			name: "malformed checksum always fails even with opt-in", tag: "v3.8.0", httpCode: "200",
-			allowEnv: "true", malformed: true, wantFail: true, wantMsg: "Checksum mismatch",
+			allowEnv: "true", malformed: true, wantFail: true, wantMsg: "的校验和不匹配",
 		},
 		{
 			name: "interrupted response containing mismatched checksum still fails", tag: "v3.8.0", httpCode: "200",
-			allowEnv: "true", mismatch: true, curlRC: "56", wantFail: true, wantMsg: "Checksum mismatch",
+			allowEnv: "true", mismatch: true, curlRC: "56", wantFail: true, wantMsg: "的校验和不匹配",
 		},
 		{
 			name: "interrupted transfer with opt-in warns", tag: "v3.8.0", httpCode: "200",
-			allowEnv: "true", curlRC: "56", wantMsg: "curl exit 56", keepAsset: true,
+			allowEnv: "true", curlRC: "56", wantMsg: "curl 退出码 56", keepAsset: true,
 		},
 		{
 			name: "overflowing legacy version fails closed", tag: "v18446744073709551616.0.0", httpCode: "404",
@@ -197,52 +197,52 @@ func TestUpdateStagesArchiveAndEnforcesChecksumPolicy(t *testing.T) {
 		{
 			name: "corrupt archive leaves live installation untouched",
 			tag:  "v3.8.0", mode: "corrupt",
-			wantFail: true, wantMsg: "Failed to extract", wantOldBin: true,
+			wantFail: true, wantMsg: "解压 x-ui 发布包失败", wantOldBin: true,
 		},
 		{
 			name: "archive missing binary leaves live installation untouched",
 			tag:  "v3.8.0", mode: "missing_bin",
-			wantFail: true, wantMsg: "nonempty regular x-ui", wantOldBin: true,
+			wantFail: true, wantMsg: "非空的普通文件 x-ui", wantOldBin: true,
 		},
 		{
 			name: "archive directory is not a panel binary", tag: "v3.8.0", mode: "directory_bin",
-			wantFail: true, wantMsg: "nonempty regular x-ui", wantOldBin: true,
+			wantFail: true, wantMsg: "非空的普通文件 x-ui", wantOldBin: true,
 		},
 		{
 			name: "archive empty binary leaves live installation untouched", tag: "v3.8.0", mode: "empty_bin",
-			wantFail: true, wantMsg: "nonempty regular x-ui", wantOldBin: true,
+			wantFail: true, wantMsg: "非空的普通文件 x-ui", wantOldBin: true,
 		},
 		{
 			name: "archive symlink is not a panel binary", tag: "v3.8.0", mode: "symlink_bin",
-			wantFail: true, wantMsg: "nonempty regular x-ui", wantOldBin: true,
+			wantFail: true, wantMsg: "非空的普通文件 x-ui", wantOldBin: true,
 		},
 		{
 			name: "archive missing CLI leaves live installation untouched", tag: "v3.8.0", mode: "missing_menu",
-			wantFail: true, wantMsg: "nonempty regular x-ui", wantOldBin: true,
+			wantFail: true, wantMsg: "非空的普通文件 x-ui", wantOldBin: true,
 		},
 		{
 			name: "archive empty CLI leaves live installation untouched", tag: "v3.8.0", mode: "empty_menu",
-			wantFail: true, wantMsg: "nonempty regular x-ui", wantOldBin: true,
+			wantFail: true, wantMsg: "非空的普通文件 x-ui", wantOldBin: true,
 		},
 		{
 			name: "archive symlink is not a CLI script", tag: "v3.8.0", mode: "symlink_menu",
-			wantFail: true, wantMsg: "nonempty regular x-ui", wantOldBin: true,
+			wantFail: true, wantMsg: "非空的普通文件 x-ui", wantOldBin: true,
 		},
 		{
 			name: "symlinked staging root is rejected", tag: "v3.8.0", mode: "symlink_root",
-			wantFail: true, wantMsg: "real x-ui directory", wantOldBin: true,
+			wantFail: true, wantMsg: "真实的 x-ui 目录", wantOldBin: true,
 		},
 		{
 			name: "stage producer failure prevents restart", tag: "v3.8.0", mode: "producer_failure",
-			wantFail: true, wantMsg: "Failed to apply staged", wantStopped: true,
+			wantFail: true, wantMsg: "无法将暂存的 x-ui 文件应用到", wantStopped: true,
 		},
 		{
 			name: "stage consumer failure prevents restart", tag: "v3.8.0", mode: "consumer_failure",
-			wantFail: true, wantMsg: "Failed to apply staged", wantStopped: true,
+			wantFail: true, wantMsg: "无法将暂存的 x-ui 文件应用到", wantStopped: true,
 		},
 		{
 			name: "interrupted archive download cleans stage", tag: "v3.8.0", mode: "interrupted",
-			wantFail: true, wantMsg: "Downloading new x-ui", wantOldBin: true,
+			wantFail: true, wantMsg: "正在下载新版 x-ui", wantOldBin: true,
 		},
 		{
 			name: "v3.8.0 HTTP 404 checksum fails closed",
@@ -262,27 +262,27 @@ func TestUpdateStagesArchiveAndEnforcesChecksumPolicy(t *testing.T) {
 		{
 			name: "rolling release with valid checksum updates",
 			tag:  "dev-latest", mode: "rolling",
-			wantMsg: "Checksum verified:", wantStopped: true,
+			wantMsg: "校验和验证通过：", wantStopped: true,
 		},
 		{
 			name: "staged update replaces a running external executable",
 			tag:  "v3.8.0", mode: "running_sidecar",
-			wantMsg: "Checksum verified:", wantStopped: true,
+			wantMsg: "校验和验证通过：", wantStopped: true,
 		},
 		{
 			name: "staged update replaces colliding symlink without touching its target",
 			tag:  "v3.8.0", mode: "symlink_collision",
-			wantMsg: "Checksum verified:", wantStopped: true,
+			wantMsg: "校验和验证通过：", wantStopped: true,
 		},
 		{
 			name: "BusyBox tar replaces a running external executable",
 			tag:  "v3.8.0", mode: "running_sidecar", tarImpl: "busybox",
-			wantMsg: "Checksum verified:", wantStopped: true,
+			wantMsg: "校验和验证通过：", wantStopped: true,
 		},
 		{
 			name: "BusyBox tar replaces colliding symlink without touching its target",
 			tag:  "v3.8.0", mode: "symlink_collision", tarImpl: "busybox",
-			wantMsg: "Checksum verified:", wantStopped: true,
+			wantMsg: "校验和验证通过：", wantStopped: true,
 		},
 	}
 
@@ -699,24 +699,24 @@ func TestInstallStagesArchiveBeforeRemovingExisting(t *testing.T) {
 		wantBackup bool
 		wantStart  bool
 	}{
-		{name: "corrupt archive leaves existing install untouched", mode: "corrupt", wantMsg: "Failed to extract", preStop: true},
-		{name: "archive missing binary leaves existing install untouched", mode: "missing_bin", wantMsg: "nonempty regular x-ui", preStop: true},
-		{name: "archive directory is not a panel binary", mode: "directory_bin", wantMsg: "nonempty regular x-ui", preStop: true},
-		{name: "archive empty binary leaves existing install untouched", mode: "empty_bin", wantMsg: "nonempty regular x-ui", preStop: true},
-		{name: "archive symlink is not a panel binary", mode: "symlink_bin", wantMsg: "nonempty regular x-ui", preStop: true},
-		{name: "symlinked staging root is rejected", mode: "symlink_root", wantMsg: "real x-ui directory", preStop: true},
-		{name: "empty downloaded menu rejected", mode: "empty_menu", wantMsg: "Downloaded x-ui.sh", preStop: true},
-		{name: "symlink downloaded menu rejected", mode: "symlink_menu", wantMsg: "Downloaded x-ui.sh", preStop: true},
-		{name: "interrupted install cleans stage", mode: "interrupted", wantMsg: "Beginning to install", preStop: true},
-		{name: "backup failure aborts before deletion and restarts the old panel", mode: "backup_failure", wantMsg: "back up bin/", wantStart: true},
-		{name: "backup failure leaves inactive panel stopped", mode: "inactive_backup_failure", wantMsg: "back up bin/"},
-		{name: "failed old tree removal retains the custom backup", mode: "remove_failure", wantMsg: "backup retained at", wantBackup: true},
-		{name: "failed staged publication retains the custom backup", mode: "publish_failure", wantMsg: "backup retained at", wantBackup: true},
-		{name: "failed custom restore retains the custom backup", mode: "restore_failure", wantMsg: "backup retained at", wantBackup: true},
-		{name: "failed backup enumeration retains the custom backup", mode: "find_failure", wantMsg: "backup retained at", wantBackup: true},
+		{name: "corrupt archive leaves existing install untouched", mode: "corrupt", wantMsg: "解压 x-ui 发布包失败", preStop: true},
+		{name: "archive missing binary leaves existing install untouched", mode: "missing_bin", wantMsg: "非空的普通文件 x-ui", preStop: true},
+		{name: "archive directory is not a panel binary", mode: "directory_bin", wantMsg: "非空的普通文件 x-ui", preStop: true},
+		{name: "archive empty binary leaves existing install untouched", mode: "empty_bin", wantMsg: "非空的普通文件 x-ui", preStop: true},
+		{name: "archive symlink is not a panel binary", mode: "symlink_bin", wantMsg: "非空的普通文件 x-ui", preStop: true},
+		{name: "symlinked staging root is rejected", mode: "symlink_root", wantMsg: "真实的 x-ui 目录", preStop: true},
+		{name: "empty downloaded menu rejected", mode: "empty_menu", wantMsg: "下载的 x-ui.sh", preStop: true},
+		{name: "symlink downloaded menu rejected", mode: "symlink_menu", wantMsg: "下载的 x-ui.sh", preStop: true},
+		{name: "interrupted install cleans stage", mode: "interrupted", wantMsg: "开始安装 x-ui", preStop: true},
+		{name: "backup failure aborts before deletion and restarts the old panel", mode: "backup_failure", wantMsg: "无法备份 bin/", wantStart: true},
+		{name: "backup failure leaves inactive panel stopped", mode: "inactive_backup_failure", wantMsg: "无法备份 bin/"},
+		{name: "failed old tree removal retains the custom backup", mode: "remove_failure", wantMsg: "自定义 bin 备份保留在", wantBackup: true},
+		{name: "failed staged publication retains the custom backup", mode: "publish_failure", wantMsg: "自定义 bin 备份保留在", wantBackup: true},
+		{name: "failed custom restore retains the custom backup", mode: "restore_failure", wantMsg: "自定义 bin 备份保留在", wantBackup: true},
+		{name: "failed backup enumeration retains the custom backup", mode: "find_failure", wantMsg: "自定义 bin 备份保留在", wantBackup: true},
 		{name: "legacy archive need not bundle the separately downloaded CLI", mode: "legacy", wantMsg: "pre-v3.8.0", wantStart: true},
-		{name: "rolling release with valid checksum installs", mode: "rolling", wantMsg: "Checksum verified:", wantStart: true},
-		{name: "linked bin directory custom files are preserved", mode: "linked_bin", wantMsg: "Restored custom file", wantStart: true},
+		{name: "rolling release with valid checksum installs", mode: "rolling", wantMsg: "校验和验证通过：", wantStart: true},
+		{name: "linked bin directory custom files are preserved", mode: "linked_bin", wantMsg: "自定义文件", wantStart: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := realTempDir(t)
