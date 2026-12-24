@@ -2298,7 +2298,7 @@ resolve_latest_tag() {
         echo "$tag"
         return 0
     fi
-    curl -Ls --retry 5 --retry-delay 3 --connect-timeout 15 --max-time 60 "https://api.github.com/repos/lxffuq/3x-ui/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/'
+    curl -Ls --retry 5 --retry-delay 3 --connect-timeout 15 --max-time 60 "https://api.github.com/repos/lxffuq/3x-ui/releases/latest" | sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p'
 }
 
 # Legacy pinned releases may genuinely lack a checksum. Bound the numeric
@@ -2438,6 +2438,10 @@ install_x-ui() {
         tag_version=$(resolve_latest_tag)
         if [[ -z "$tag_version" ]]; then
             echo -e "${red}获取 x-ui 版本失败，可能是由于 GitHub API 限制，请稍后再试${plain}"
+            exit 1
+        fi
+        if [[ ! "$tag_version" =~ ^v?[0-9]{1,6}\.[0-9]{1,6}(\.[0-9]{1,6})?([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo -e "${red}GitHub API 返回了意外的 x-ui 版本：${tag_version}${plain}"
             exit 1
         fi
         echo -e "已获取 x-ui 最新版本：${tag_version}，开始安装…"

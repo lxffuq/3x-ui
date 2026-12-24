@@ -586,9 +586,12 @@ update_x-ui() {
         requested_tag="${XUI_UPDATE_TAG}"
         echo -e "${green}使用更新标签：${tag_version}${plain}"
     else
-        tag_version=$("${curl_cmd[@]}" -Ls "https://api.github.com/repos/lxffuq/3x-ui/releases/latest" 2> /dev/null | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+        tag_version=$("${curl_cmd[@]}" -Ls "https://api.github.com/repos/lxffuq/3x-ui/releases/latest" 2> /dev/null | sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')
         if [[ -z "$tag_version" ]]; then
             _fail "错误：获取 x-ui 版本失败，可能是 GitHub API 限制，请稍后重试"
+        fi
+        if [[ ! "$tag_version" =~ ^v?[0-9]{1,6}\.[0-9]{1,6}(\.[0-9]{1,6})?([.-][0-9A-Za-z.-]+)?$ ]]; then
+            _fail "错误：GitHub API 返回了意外的 x-ui 版本：${tag_version}"
         fi
     fi
     echo -e "已获取 x-ui 最新版本：${tag_version}，开始安装..."
@@ -745,6 +748,16 @@ update_x-ui() {
 
     echo -e "${green}正在更改所有者...${plain}"
     chown -R root:root ${xui_folder} > /dev/null 2>&1
+
+    if [[ -f /usr/local/libexec/3x-ui-pg-maintenance ]]; then
+        echo -e "${green}Refreshing PostgreSQL maintenance runner...${plain}"
+        if install -m 0755 -o root -g root "${xui_folder}/x-ui" /usr/local/libexec/3x-ui-pg-maintenance.new; then
+            mv -f /usr/local/libexec/3x-ui-pg-maintenance.new /usr/local/libexec/3x-ui-pg-maintenance
+        else
+            rm -f /usr/local/libexec/3x-ui-pg-maintenance.new
+            _fail "ERROR: Failed to refresh PostgreSQL maintenance runner"
+        fi
+    fi
 
     if [ -f "${xui_folder}/bin/config.json" ]; then
         echo -e "${green}正在更改配置文件权限...${plain}"
