@@ -750,12 +750,12 @@ update_x-ui() {
     chown -R root:root ${xui_folder} > /dev/null 2>&1
 
     if [[ -f /usr/local/libexec/3x-ui-pg-maintenance ]]; then
-        echo -e "${green}Refreshing PostgreSQL maintenance runner...${plain}"
+        echo -e "${green}正在刷新 PostgreSQL 维护运行器...${plain}"
         if install -m 0755 -o root -g root "${xui_folder}/x-ui" /usr/local/libexec/3x-ui-pg-maintenance.new; then
             mv -f /usr/local/libexec/3x-ui-pg-maintenance.new /usr/local/libexec/3x-ui-pg-maintenance
         else
             rm -f /usr/local/libexec/3x-ui-pg-maintenance.new
-            _fail "ERROR: Failed to refresh PostgreSQL maintenance runner"
+            _fail "错误：刷新 PostgreSQL 维护运行器失败"
         fi
     fi
 

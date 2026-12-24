@@ -941,7 +941,7 @@ uninstall() {
             if [[ -f /usr/local/x-ui/scripts/install-postgres-maintenance.sh ]]; then
                 bash /usr/local/x-ui/scripts/install-postgres-maintenance.sh --uninstall || return 1
             else
-                echo "Remove PostgreSQL maintenance with its host installer before uninstalling x-ui." >&2
+                echo "卸载 x-ui 前，请先用其主机安装程序移除 PostgreSQL 维护组件。" >&2
                 return 1
             fi
         fi
