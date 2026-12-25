@@ -307,7 +307,7 @@ func TestUpdateStagesArchiveAndEnforcesChecksumPolicy(t *testing.T) {
 		{
 			name: "unit removed during staging refuses before stop, sidecar kill, or live replacement",
 			tag:  "v3.8.0", mode: "unit_removed_during_staging",
-			wantFail: true, wantMsg: "ERROR: x-ui service unit not installed.", wantOldBin: true,
+			wantFail: true, wantMsg: "错误：x-ui 服务单元未安装。", wantOldBin: true,
 		},
 	}
 

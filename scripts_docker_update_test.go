@@ -48,8 +48,8 @@ update_x-ui() { echo "update started"; }
 		{"containerenv marker without a unit", "ubuntu", "", ".containerenv", "", "docker compose pull", 2},
 		{"init-bearing container with dockerenv and systemd unit", "ubuntu", "systemd/x-ui.service", ".dockerenv", "", "packages installed\nupdate started\n", 0},
 		{"init-bearing container with containerenv and alpine unit", "alpine", "init.d/x-ui", ".containerenv", "", "packages installed\nupdate started\n", 0},
-		{"alpine host without a unit", "alpine", "", "", "", "ERROR: x-ui service unit not installed.", 2},
-		{"systemd host without a unit", "ubuntu", "", "", "", "ERROR: x-ui service unit not installed.", 2},
+		{"alpine host without a unit", "alpine", "", "", "", "错误：x-ui 服务单元未安装。", 2},
+		{"systemd host without a unit", "ubuntu", "", "", "", "错误：x-ui 服务单元未安装。", 2},
 		{"alpine install", "alpine", "init.d/x-ui", "", "", "packages installed\nupdate started\n", 0},
 		{"systemd install", "ubuntu", "systemd/x-ui.service", "", "", "packages installed\nupdate started\n", 0},
 	} {

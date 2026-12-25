@@ -438,12 +438,12 @@ func TestLibreSpeedInstallFailuresAreReportedSafely(t *testing.T) {
 		{
 			name: "malformed release metadata", archive: validArchive, includeChecksum: true,
 			malformedMetadata: true, wantOutput: "Install failed.",
-			forbidOutput:   []string{"No release asset named", "Invalid LibreSpeed release metadata", "Checksum OK", "Starting LibreSpeed"},
+			forbidOutput:   []string{"No release asset named", "LibreSpeed 发版元数据无效", "Checksum OK", "Starting LibreSpeed"},
 			wantCurlStages: []string{"metadata"},
 		},
 		{
 			name: "empty release tag metadata", archive: validArchive, emptyTagMetadata: true,
-			wantOutput:     "Invalid LibreSpeed release metadata",
+			wantOutput:     "LibreSpeed 发版元数据无效",
 			forbidOutput:   []string{"No release asset named", "Downloading", "Checksum OK", "Starting LibreSpeed"},
 			wantCurlStages: []string{"metadata"},
 		},

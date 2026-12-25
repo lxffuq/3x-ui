@@ -323,15 +323,15 @@ require_writable_update_paths() {
 # init-bearing containers with a real unit remain supported unless XUI_IN_DOCKER=true.
 require_service_unit() {
     if [[ "${XUI_IN_DOCKER:-}" == "true" ]]; then
-        _fail "ERROR: This panel runs from a container image and cannot be updated in place. Update the image and recreate the container on the host with 'docker compose pull && docker compose up -d', or 'git pull && docker compose up -d --build' if you build it from the repository."
+        _fail "错误：此面板运行于容器镜像中，无法原地更新。请在宿主机上用 'docker compose pull && docker compose up -d' 更新镜像并重建容器；若镜像由仓库自行构建，则用 'git pull && docker compose up -d --build'。"
     fi
     local unit="${xui_service}/x-ui.service"
     [[ $release == "alpine" ]] && unit="/etc/init.d/x-ui"
     [[ -f "${unit}" ]] && return 0
     if [[ -f /.dockerenv || -f /run/.containerenv ]]; then
-        _fail "ERROR: This panel runs from a container image and cannot be updated in place. Update the image and recreate the container on the host with 'docker compose pull && docker compose up -d', or 'git pull && docker compose up -d --build' if you build it from the repository."
+        _fail "错误：此面板运行于容器镜像中，无法原地更新。请在宿主机上用 'docker compose pull && docker compose up -d' 更新镜像并重建容器；若镜像由仓库自行构建，则用 'git pull && docker compose up -d --build'。"
     fi
-    _fail "ERROR: x-ui service unit not installed."
+    _fail "错误：x-ui 服务单元未安装。"
 }
 
 # Major version of the local systemd, 0 when it cannot be determined. The

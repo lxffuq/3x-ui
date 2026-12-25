@@ -786,10 +786,10 @@ install_panel() {
 # The image owns the panel files, so update.sh and install.sh must not replace them.
 refuse_update_in_docker_image() {
     [[ "${XUI_IN_DOCKER:-}" == "true" ]] || return 1
-    LOGE "This panel runs from a Docker image and cannot be updated in place."
-    LOGI "Update the image and recreate the container on the host:"
+    LOGE "此面板运行于 Docker 镜像中，无法原地更新。"
+    LOGI "请更新镜像并在宿主机上重建容器："
     LOGI "  docker compose pull && docker compose up -d"
-    LOGI "or, if you build the image from the repository:"
+    LOGI "若镜像由仓库自行构建，则："
     LOGI "  git pull && docker compose up -d --build"
     if [[ $# == 0 ]]; then
         before_show_menu
@@ -3033,7 +3033,7 @@ run_librespeed() {
                 release_json=$(curl "${curl_opts[@]}" "https://api.github.com/repos/librespeed/speedtest-cli/releases/latest") || exit 1 # official github api
                 version=$(jq -r '.tag_name | ltrimstr("v")' <<<"$release_json") || exit 1
                 if [[ -z "$version" || "$version" == "null" ]]; then
-                    echo -e "${red}Invalid LibreSpeed release metadata${nc}"
+                    echo -e "${red}LibreSpeed 发版元数据无效${nc}"
                     exit 1
                 fi
                 asset="librespeed-cli_${version}_linux_${arch}.tar.gz"
@@ -4388,11 +4388,11 @@ migrate_to_postgres() {
 
 pg_setup_auto_maintenance() {
     if [[ $EUID -ne 0 ]]; then
-        LOGE "Run this option as root (sudo x-ui)."
+        LOGE "请以 root 身份运行此选项（sudo x-ui）。"
         return 1
     fi
     if [[ ! -x "${xui_folder}/x-ui" ]]; then
-        LOGE "x-ui is not installed at ${xui_folder}/x-ui."
+        LOGE "x-ui 未安装在 ${xui_folder}/x-ui。"
         return 1
     fi
     local setup_script="${xui_folder}/scripts/install-postgres-maintenance.sh"
@@ -4402,33 +4402,33 @@ pg_setup_auto_maintenance() {
         if [[ -f "${self_dir}/scripts/install-postgres-maintenance.sh" ]]; then
             setup_script="${self_dir}/scripts/install-postgres-maintenance.sh"
         else
-            LOGE "Maintenance setup script not found at ${setup_script}. Update x-ui first."
+            LOGE "未在 ${setup_script} 找到维护设置脚本，请先更新 x-ui。"
             return 1
         fi
     fi
 
     echo ""
-    echo -e "${green}=== PostgreSQL Automatic Maintenance Setup ===${plain}"
+    echo -e "${green}=== PostgreSQL 自动维护设置 ===${plain}"
     bash "$setup_script" --status || true
     echo ""
-    echo -e "${yellow}This prepares local PostgreSQL 16-18 (Debian/Ubuntu with systemd) for optional${plain}"
-    echo -e "${yellow}automatic public.clients compaction:${plain}"
-    echo "  - Verifies the active local PostgreSQL target and restricted owner role"
-    echo "  - Installs matching pg_repack (>=1.5.3) and pgstattuple from configured apt sources if missing"
-    echo "  - Applies restricted owner-mode grants, data-directory helper, and minimal --x traversal ACLs"
-    echo "  - Enrolls the unprivileged xui-pg-maintenance runner, enables the 1-minute systemd timer,"
-    echo "    verifies runner readiness, and enables automatic maintenance (preserving schedule, default 03:00)"
-    echo -e "${yellow}No compaction is forced during setup; scheduled compaction runs only when thresholds are met.${plain}"
+    echo -e "${yellow}此操作为本地 PostgreSQL 16-18（带 systemd 的 Debian/Ubuntu）准备可选的${plain}"
+    echo -e "${yellow}public.clients 自动压缩：${plain}"
+    echo "  - 验证当前本地 PostgreSQL 目标与受限所有者角色"
+    echo "  - 缺失时从已配置的 apt 源安装匹配的 pg_repack（>=1.5.3）与 pgstattuple"
+    echo "  - 应用受限所有者模式授权、数据目录辅助程序与最小 --x 穿越 ACL"
+    echo "  - 注册无特权的 xui-pg-maintenance 运行器，启用 1 分钟 systemd 定时器，"
+    echo "    验证运行器就绪状态，并启用自动维护（保留原计划，默认 03:00）"
+    echo -e "${yellow}设置期间不会强制压缩；计划压缩仅在达到阈值时运行。${plain}"
     echo ""
-    confirm "Continue with PostgreSQL automatic maintenance setup?" "n" || return 0
+    confirm "继续设置 PostgreSQL 自动维护吗？" "n" || return 0
 
     if bash "$setup_script" --provision --enable-timer --enable-setting; then
         echo ""
-        LOGI "PostgreSQL automatic maintenance is configured and enabled."
+        LOGI "PostgreSQL 自动维护已配置并启用。"
         return 0
     fi
     echo ""
-    LOGE "PostgreSQL automatic maintenance setup did not complete. Review the error above; no unsafe changes were forced."
+    LOGE "PostgreSQL 自动维护设置未完成。请查看上方错误；未强制进行任何不安全更改。"
     return 1
 }
 

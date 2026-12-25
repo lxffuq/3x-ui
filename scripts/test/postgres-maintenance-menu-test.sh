@@ -26,7 +26,7 @@ fi
 
 # 4. x-ui.sh postgresql_menu exposes option 11 and delegates cleanly after confirmation.
 grep -Fq '11.' "$REPO_ROOT/x-ui.sh" || fail "x-ui.sh missing option 11"
-grep -Fq 'Setup & Enable' "$REPO_ROOT/x-ui.sh" || fail "x-ui.sh missing Setup & Enable Automatic Maintenance label"
+grep -Fq '设置并启用' "$REPO_ROOT/x-ui.sh" || fail "x-ui.sh missing 设置并启用自动维护 label"
 grep -Fq 'pg_setup_auto_maintenance' "$REPO_ROOT/x-ui.sh" || fail "x-ui.sh missing pg_setup_auto_maintenance"
 
 stub_dir="$WORK/x-ui"
