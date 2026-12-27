@@ -23,11 +23,11 @@ function LOGI() {
 is_port_in_use() {
     local port="$1"
     if command -v ss > /dev/null 2>&1; then
-        ss -ltn 2> /dev/null | awk -v p=":${port}$" '$4 ~ p {exit 0} END {exit 1}'
+        ss -ltn 2> /dev/null | awk -v p=":${port}$" '$4 ~ p {found = 1} END {exit !found}'
         return
     fi
     if command -v netstat > /dev/null 2>&1; then
-        netstat -lnt 2> /dev/null | awk -v p=":${port} " '$4 ~ p {exit 0} END {exit 1}'
+        netstat -lnt 2> /dev/null | awk -v p=":${port}$" '$4 ~ p {found = 1} END {exit !found}'
         return
     fi
     if command -v lsof > /dev/null 2>&1; then
@@ -2505,10 +2505,6 @@ ssl_cert_issue_for_ip() {
         LOGE "提供的端口无效，回退到 80 端口。"
         WebPort=80
     fi
-    LOGI "将使用端口 ${WebPort} 为 IP ${server_ip} 签发证书"
-    if [[ "${WebPort}" -ne 80 ]]; then
-        LOGI "提醒：Let's Encrypt 仍会访问 80 端口；请将外部 80 端口转发到 ${WebPort} 以完成验证。"
-    fi
 
     while true; do
         if is_port_in_use "${WebPort}"; then
@@ -2532,6 +2528,11 @@ ssl_cert_issue_for_ip() {
             break
         fi
     done
+
+    LOGI "将使用端口 ${WebPort} 为 IP ${server_ip} 签发证书"
+    if [[ "${WebPort}" -ne 80 ]]; then
+        LOGI "提醒：Let's Encrypt 仍会访问 80 端口；请将外部 80 端口转发到 ${WebPort} 以完成验证。"
+    fi
 
     # Reload command - restarts panel after renewal
     local reloadCmd="systemctl restart x-ui 2>/dev/null || rc-service x-ui restart 2>/dev/null"
