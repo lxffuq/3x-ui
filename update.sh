@@ -300,9 +300,9 @@ setup_fail2ban() {
 refresh_ip_ssl_job() {
     [[ -f /root/cert/ip/.xui-ip-ssl/renew-v1 ]] || return 0
     grep -Fq 'ip_ssl_refresh_runner()' /usr/bin/x-ui || return 0
-    echo -e "${green}Refreshing IP certificate renewal job...${plain}"
+    echo -e "${green}正在刷新 IP 证书续期任务...${plain}"
     if ! /usr/bin/x-ui refresh-ip-ssl-job; then
-        echo -e "${yellow}The IP certificate renewal job could not be refreshed. Issue the certificate again from the SSL menu.${plain}"
+        echo -e "${yellow}IP 证书续期任务刷新失败，请在 SSL 菜单里重新签发证书。${plain}"
     fi
     return 0
 }

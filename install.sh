@@ -2705,7 +2705,7 @@ install_x-ui() {
     fi
     setup_fail2ban "$fail2ban_mode"
     ip_ssl_refresh_runner /root/cert/ip ||
-        echo -e "${yellow}The IP certificate renewal job could not be refreshed. Issue the certificate again from the SSL menu.${plain}"
+        echo -e "${yellow}IP 证书续期任务刷新失败，请在 SSL 菜单里重新签发证书。${plain}"
 
     # Etckeeper compatibility
     if [ -d "/etc/.git" ]; then
