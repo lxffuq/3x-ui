@@ -268,6 +268,13 @@ ip_ssl_shell_quote() {
 
 ip_ssl_enable_openrc_cron() {
     [[ "$1" == alpine ]] || return 0
+    # The Docker image is Alpine without OpenRC, where crond has no service to enable. A crond
+    # that died there stays listed as a zombie: the panel is PID 1 and does not reap it.
+    if ! command -v rc-service >/dev/null; then
+        if ps -e -o stat,comm | awk '$1 !~ /^Z/ && $2 == "crond" {found = 1} END {exit !found}' || crond; then return 0; fi
+        printf 'Could not start crond for IP certificate renewal.\n' >&2
+        return 1
+    fi
     if rc-service crond status >/dev/null 2>&1; then return 0; fi
     if ! rc-update add dcron default || ! rc-service dcron start; then
         printf '无法启用用于 IP 证书续期的 OpenRC cron 服务。\n' >&2
@@ -1366,12 +1373,14 @@ stop() {
 
 restart() {
     if [[ "${running_in_docker}" == "true" ]]; then
+        local signal_failed=0
         if signal_xui HUP; then
             sleep 1
             signal_xui USR1
             LOGI "重启信号已发送至面板和 xray-core。"
         else
             LOGE "未找到运行中的面板进程以发送信号。"
+            signal_failed=1
         fi
         sleep 2
         check_status
@@ -1383,7 +1392,8 @@ restart() {
         if [[ $# == 0 ]]; then
             before_show_menu
         fi
-        return 0
+        # Certificate renewals retry the reload until this reports success.
+        return "$signal_failed"
     fi
     if [[ $release == "alpine" ]]; then
         rc-service x-ui restart
@@ -2419,6 +2429,16 @@ ssl_cert_issue_main() {
     esac
 }
 
+# Run by the image's entrypoint. A new container has no crontab, and a certificate that came from
+# a server still names a service manager, which the image does not have.
+restore_ip_ssl_job() {
+    local dir="$1" acme_home="$2" config="$1/.xui-ip-ssl/current/config"
+    if [[ -f "$config" ]]; then
+        sed -i "s/^managed_reload=.*/managed_reload='x-ui restart'/" "$config" || return 1
+    fi
+    ip_ssl_refresh_runner "$dir" && ip_ssl_schedule "$dir/.xui-ip-ssl" "$acme_home"
+}
+
 ssl_cert_issue_for_ip() {
     local certPath="${1:-/root/cert/ip}"
     LOGI "正在开始为服务器 IP 自动生成 SSL 证书..."
@@ -2544,6 +2564,9 @@ ssl_cert_issue_for_ip() {
 
     # Reload command - restarts panel after renewal
     local reloadCmd="systemctl restart x-ui 2>/dev/null || rc-service x-ui restart 2>/dev/null"
+    if [[ "${XUI_IN_DOCKER:-}" == "true" ]]; then
+        reloadCmd="x-ui restart"
+    fi
 
     ip_ssl_enable_openrc_cron "$release" || return 1
     if ! ip_ssl_issue_and_install "$HOME/.acme.sh/acme.sh" "$server_ip" "$ipv6_addr" "$WebPort" "$certPath" "$reloadCmd"; then
@@ -4063,12 +4086,10 @@ pg_el_install_pgdg_server() {
 }
 
 # Installs a local PostgreSQL server and creates a dedicated xui user/database.
-# Progress goes to stderr; on success the connection DSN is printed to stdout so
-# callers can capture it. Mirrors install_postgres_local() from install.sh, so the
-# panel can be set up without re-running the remote install script.
+# New installs print the DSN to stdout for the SQLite migration menu. Existing
+# PostgreSQL panels use --server-only and verify their saved login separately.
 pg_install_local() {
     local pg_user pg_pass pg_db pg_host pg_port
-    pg_pass=$(gen_random_string 24)
     pg_db="xui"
     pg_host="127.0.0.1"
     pg_port="5432"
@@ -4126,31 +4147,46 @@ pg_install_local() {
         systemctl enable --now "${pg_service}" >&2 || return 1
     fi
 
-    local i
+    local i ready=false
     for i in 1 2 3 4 5; do
-        sudo -u postgres psql -tAc 'SELECT 1' > /dev/null 2>&1 && break
+        if sudo -u postgres psql -X -w -p "$pg_port" -tAc 'SELECT 1' > /dev/null 2>&1; then
+            ready=true
+            break
+        fi
         sleep 1
     done
-
-    local existing_owner=""
-    existing_owner=$(sudo -u postgres psql -tAc \
-        "SELECT pg_catalog.pg_get_userbyid(datdba) FROM pg_database WHERE datname='${pg_db}'" 2> /dev/null \
-        | tr -d '[:space:]')
-    if [[ -n "${existing_owner}" && "${existing_owner}" != "postgres" ]]; then
-        pg_user="${existing_owner}"
-    else
-        pg_user=$(gen_random_string 8)
+    if [[ "$ready" != true ]]; then
+        echo "Local PostgreSQL is not ready on port $pg_port." >&2
+        return 1
     fi
+    # The caller works with the login its panel has saved, not with a new one.
+    [[ "${1:-}" == --server-only ]] && return 0
 
-    sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='${pg_user}'" 2> /dev/null \
-        | grep -q 1 \
-        || sudo -u postgres psql -c "CREATE USER \"${pg_user}\" WITH PASSWORD '${pg_pass}';" >&2 || return 1
-
-    sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${pg_db}'" 2> /dev/null \
-        | grep -q 1 \
-        || sudo -u postgres psql -c "CREATE DATABASE \"${pg_db}\" OWNER \"${pg_user}\";" >&2 || return 1
-
-    sudo -u postgres psql -c "ALTER USER \"${pg_user}\" WITH PASSWORD '${pg_pass}';" >&2 || return 1
+    local existing_owner
+    existing_owner=$(sudo -u postgres psql -X -w -p "$pg_port" -tAc \
+        "SELECT pg_catalog.pg_get_userbyid(datdba) FROM pg_database WHERE datname='${pg_db}'") || return 1
+    pg_user="${existing_owner:-$(gen_random_string 8)}"
+    pg_pass=$(gen_random_string 24)
+    [[ -n "$pg_user" && -n "$pg_pass" ]] || return 1
+    if [[ -n "$existing_owner" ]]; then
+        # An earlier run printed this role's password once and saved it nowhere, so a new one is the only way on.
+        echo "The local xui database already exists. To keep its password, enter its DSN under option 2 instead." >&2
+        if [[ ! "$pg_user" =~ ^[a-zA-Z0-9_]+$ ]] || ! pg_panel_owner_matches "$pg_user"; then
+            echo "Its owner \"$pg_user\" is not a role this menu may change. No password changed." >&2
+            return 1
+        fi
+        if ! confirm "Set a new password for its owner \"$pg_user\"? Anything else using this role must be updated." "n" >&2; then
+            echo "No password changed." >&2
+            return 1
+        fi
+        sudo -u postgres psql -X -w -p "$pg_port" -v ON_ERROR_STOP=1 \
+            <<< "ALTER USER \"$pg_user\" WITH PASSWORD '$pg_pass';" >&2 || return 1
+    else
+        sudo -u postgres psql -X -w -p "$pg_port" -v ON_ERROR_STOP=1 \
+            <<< "CREATE USER \"$pg_user\" WITH PASSWORD '$pg_pass';" >&2 || return 1
+        sudo -u postgres psql -X -w -p "$pg_port" -c \
+            "CREATE DATABASE \"$pg_db\" OWNER \"$pg_user\";" >&2 || return 1
+    fi
 
     pg_ensure_hba_password_auth "${pg_db}" \
         || echo -e "${yellow}警告：无法更新 pg_hba.conf；PostgreSQL 可能会拒绝面板的 TCP 登录（ident 认证）。${plain}" >&2
@@ -4298,28 +4334,187 @@ pg_upgrade_client() {
 
 # Writes XUI_DB_TYPE/XUI_DB_DSN into the service env file, preserving other entries.
 pg_write_env() {
-    local dsn="$1" envfile
+    local dsn="$1" envfile temp
     envfile="$(xui_env_file_path)"
     command install -d -m 755 "$(dirname "$envfile")"
     touch "$envfile"
-    sed -i '/^XUI_DB_TYPE=/d; /^XUI_DB_DSN=/d' "$envfile"
-    {
-        echo "XUI_DB_TYPE=postgres"
-        echo "XUI_DB_DSN=${dsn}"
-    } >> "$envfile"
-    chmod 600 "$envfile"
+    temp=$(mktemp "${envfile}.XXXXXX") || return 1
+    # Every spelling pg_service_setting reads, or it would find two assignments and refuse the file.
+    if ! awk '!/^[ \t]*(export[ \t]+)?XUI_DB_(TYPE|DSN)[ \t]*=/' "$envfile" > "$temp" ||
+        ! printf 'XUI_DB_TYPE=postgres\nXUI_DB_DSN=%s\n' "$dsn" >> "$temp" || ! mv -f -- "$temp" "$envfile"; then
+        rm -f -- "$temp"
+        return 1
+    fi
+}
+
+# Read the service file without executing it. Refuse ambiguous assignments.
+# No [[:space:]] here: the mawk of Debian 10 and Ubuntu 18.04 never matches it.
+pg_service_setting() {
+    local file="$1" key="$2"
+    [[ -e "$file" || -L "$file" ]] || return 0
+    [[ -f "$file" && -r "$file" ]] || return 1
+    awk -v key="$key" '
+        { sub(/^[ \t]*/, ""); sub(/^export[ \t]+/, "") }
+        $0 ~ ("^" key "[ \t]*=") {
+            if (++seen > 1) exit 1
+            sub(/^[^=]*=[ \t]*/, ""); sub(/[ \t\r]+$/, "")
+            if (/^".*"$/ || /^\047.*\047$/) $0 = substr($0, 2, length($0)-2)
+            print
+        }
+    ' "$file"
+}
+
+pg_panel_backend() {
+    local kind
+    kind=$(pg_service_setting "$1" XUI_DB_TYPE) || return 1
+    kind="${kind:-${XUI_DB_TYPE:-sqlite}}"
+    case "$(printf '%s' "$kind" | tr '[:upper:]' '[:lower:]')" in
+        pg | postgres | postgresql) echo postgres ;;
+        sqlite) echo sqlite ;;
+        *) return 1 ;;
+    esac
+}
+
+# Verify the same TCP login as the panel, independently of the admin socket. The password is not
+# in a file: psql names the file in its answer, and pg_password_rejected compares two answers.
+pg_check_panel_login() {
+    (
+        unset PGHOSTADDR PGSERVICE PGOPTIONS
+        LC_ALL=C PGPASSWORD="$2" PGPASSFILE=/dev/null PGSSLMODE=disable PGCONNECT_TIMEOUT=5 \
+            psql -X -w -h 127.0.0.1 -p 5432 -U "$1" -d xui -tAc 'SELECT 1' > /dev/null
+    )
+}
+
+pg_panel_owner_matches() {
+    local owner
+    owner=$(sudo -u postgres psql -X -w -p 5432 -tAc \
+        "SELECT r.rolname FROM pg_database d JOIN pg_roles r ON r.oid=d.datdba
+         WHERE d.datname='xui' AND r.rolcanlogin AND NOT r.rolsuper") || return 1
+    [[ "$owner" == "$1" && "$owner" != postgres ]]
+}
+
+# PostgreSQL translates its answer, so a rejected password is told by comparing it with the answer to a wrong one.
+pg_password_rejected() {
+    local user="$1" answer="$2"
+    [[ "$(pg_check_panel_login "$user" "" 2>&1)" == *"no password supplied"* ]] &&
+        [[ "$(pg_check_panel_login "$user" "$(gen_random_string 24)" 2>&1)" == "$answer" ]]
+}
+
+pg_port_open() {
+    (exec 3<> /dev/tcp/127.0.0.1/5432) 2> /dev/null
+}
+
+# A server that is new or was rebuilt has no panel database. Creates only what is missing.
+pg_create_panel_database() {
+    local user="$1" pass="$2" found
+    found=$(sudo -u postgres psql -X -w -p 5432 -tAc "SELECT datname FROM pg_database WHERE datname='xui'") || return 1
+    [[ -z "$found" ]] || return 0
+    LOGE "The local PostgreSQL server has no xui database."
+    confirm "Create it empty, with the login this panel has saved?" "n" || return 1
+    found=$(sudo -u postgres psql -X -w -p 5432 -tAc "SELECT rolname FROM pg_roles WHERE rolname='$user'") || return 1
+    if [[ -z "$found" ]]; then
+        sudo -u postgres psql -X -w -p 5432 -v ON_ERROR_STOP=1 \
+            <<< "CREATE USER \"$user\" WITH PASSWORD '$pass';" > /dev/null || return 1
+    fi
+    sudo -u postgres psql -X -w -p 5432 -c "CREATE DATABASE \"xui\" OWNER \"$user\";" > /dev/null
+}
+
+# The panel exits when its database stays away for about a minute. OpenRC does not bring
+# it back and still counts it as started, so a plain start would do nothing.
+pg_offer_panel_start() {
+    check_status
+    [[ $? == 1 ]] || return 0
+    confirm "The panel is not running. Start it now?" "y" || return 0
+    restart 0
+}
+
+pg_reinstall_local() {
+    local file="$1" dsn user pass answer works=false
+    # Only the DSN format generated by our local installer may be repaired.
+    local pattern='^postgres://([a-zA-Z0-9_]+):([a-zA-Z0-9]{24})@127\.0\.0\.1:5432/xui\?sslmode=disable$'
+    if ! dsn=$(pg_service_setting "$file" XUI_DB_DSN) || [[ ! "$dsn" =~ $pattern ]]; then
+        LOGE "No installer-managed local PostgreSQL connection in $file. Check the configured server."
+        return 1
+    fi
+    user="${BASH_REMATCH[1]}"
+    pass="${BASH_REMATCH[2]}"
+    # Packages come last, and only when no server answers: installing them can upgrade one that works.
+    if command -v psql > /dev/null 2>&1 && pg_check_panel_login "$user" "$pass" 2> /dev/null; then
+        works=true
+    else
+        pg_port_open || postgresql_start > /dev/null 2>&1
+        if ! pg_port_open && ! pg_install_local --server-only || ! pg_create_panel_database "$user" "$pass"; then
+            LOGE "PostgreSQL setup did not finish. Credentials are unchanged."
+            return 1
+        fi
+        if answer=$(pg_check_panel_login "$user" "$pass" 2>&1); then
+            works=true
+        elif ! pg_password_rejected "$user" "$answer"; then
+            # Red Hat's default rules answer a TCP login with ident and never ask for the password (#5806).
+            pg_ensure_hba_password_auth xui || LOGE "Could not update pg_hba.conf."
+            if answer=$(pg_check_panel_login "$user" "$pass" 2>&1); then
+                works=true
+            elif ! pg_password_rejected "$user" "$answer"; then
+                LOGE "The panel's PostgreSQL login failed: $answer"
+                LOGE "Its password is not the cause. Credentials are unchanged."
+                return 1
+            fi
+        fi
+    fi
+    if [[ "$works" == true ]]; then
+        LOGI "The configured PostgreSQL login works. Credentials are unchanged."
+        return 0
+    fi
+    LOGE "The panel's PostgreSQL login failed: $answer"
+
+    # Older menu versions reset the database owner's password without updating
+    # the service file. Offer recovery only for the matching local owner.
+    if ! pg_panel_owner_matches "$user"; then
+        LOGE "No matching local panel database owner. Credentials are unchanged."
+        return 1
+    fi
+    LOGE "Other clients using this role may need to update their passwords."
+    confirm "Reset the local xui owner's password to the value saved in $file?" "n" || return 1
+    local current
+    if ! pg_panel_owner_matches "$user" || [[ "$(pg_panel_backend "$file")" != postgres ]] ||
+        ! current=$(pg_service_setting "$file" XUI_DB_DSN) || [[ "$current" != "$dsn" ]]; then
+        LOGE "Database configuration changed during setup. Cancelled."
+        return 1
+    fi
+    if ! sudo -u postgres psql -X -w -p 5432 -v ON_ERROR_STOP=1 \
+        <<< "ALTER USER \"$user\" WITH PASSWORD '$pass';" > /dev/null ||
+        ! pg_check_panel_login "$user" "$pass"; then
+        LOGE "Could not verify the configured PostgreSQL login. Check the local server."
+        return 1
+    fi
+    LOGI "Restored and verified the configured PostgreSQL login."
 }
 
 pg_install_server_action() {
+    local file backend
+    file=$(xui_env_file_path) || return 1
+    if ! backend=$(pg_panel_backend "$file"); then
+        LOGE "Cannot determine the database type from $file."
+        return 1
+    fi
     if postgresql_installed; then
         LOGI "PostgreSQL 似乎已安装在此系统上。"
-        confirm "仍要运行安装程序吗（确保 xui 数据库/用户存在）？" "n" || return 0
+        local question="仍要运行安装程序吗（确保 xui 数据库/用户存在）？"
+        [[ "$backend" == postgres ]] && question="检查此面板使用的 PostgreSQL 登录？"
+        confirm "$question" "n" || return 0
+    fi
+    if [[ "$backend" == postgres ]]; then
+        PG_LAST_DSN=""
+        pg_reinstall_local "$file" || return 1
+        pg_ensure_client || LOGE "无法安装 pg_dump/pg_restore（面板数据库备份可能不可用）。"
+        pg_offer_panel_start
+        return 0
     fi
     LOGI "正在安装 PostgreSQL 服务器并创建专用用户/数据库..."
     local dsn
     dsn=$(pg_install_local)
     if [[ $? -ne 0 || -z "$dsn" ]]; then
-        LOGE "PostgreSQL 安装失败。"
+        LOGE "PostgreSQL 安装未完成。"
         return 1
     fi
     PG_LAST_DSN="$dsn"
@@ -4332,6 +4527,10 @@ pg_install_server_action() {
 
 # Copies the current SQLite data into PostgreSQL, then switches the panel over.
 migrate_to_postgres() {
+    if [[ "$(pg_panel_backend "$(xui_env_file_path)")" != sqlite ]]; then
+        LOGE "SQLite migration requires a panel configured for SQLite. Check your database settings."
+        return 1
+    fi
     if [[ ! -x "${xui_folder}/x-ui" ]]; then
         LOGE "x-ui 未安装。"
         return 1
@@ -4364,7 +4563,7 @@ migrate_to_postgres() {
             LOGI "正在本地安装 PostgreSQL（这可能需要一会儿）..."
             dsn=$(pg_install_local)
             if [[ $? -ne 0 || -z "$dsn" ]]; then
-                LOGE "PostgreSQL 安装失败。正在中止迁移。"
+                LOGE "PostgreSQL 安装未完成。正在中止迁移。"
                 return 1
             fi
             PG_LAST_DSN="$dsn"
@@ -4384,7 +4583,11 @@ migrate_to_postgres() {
         return 1
     fi
 
-    pg_write_env "$dsn"
+    if ! pg_write_env "$dsn"; then
+        LOGE "无法写入 $(xui_env_file_path)。面板未切换到 PostgreSQL。"
+        start 0 > /dev/null 2>&1
+        return 1
+    fi
     LOGI "数据库设置已写入 $(xui_env_file_path) (XUI_DB_TYPE=postgres)。"
     LOGI "正在 PostgreSQL 上重启面板..."
     restart 0
@@ -4810,6 +5013,9 @@ if [[ $# -gt 0 ]]; then
             ;;
         "refresh-ip-ssl-job")
             ip_ssl_refresh_runner /root/cert/ip
+            ;;
+        "restore-ip-ssl-job")
+            restore_ip_ssl_job /root/cert/ip /root/.acme.sh
             ;;
         "update")
             check_install 0 && update 0

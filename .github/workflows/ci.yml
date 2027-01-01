@@ -258,10 +258,10 @@ jobs:
       - name: PostgreSQL Xray traffic retry and recovery
         run: |
           set -o pipefail
-          go test -p=1 ./internal/web/job ./internal/web/service -run '^TestXray(Traffic(PollRetriesRolledBackSample|BatchSurvivesFullQueueAndWriterRestart|BatchRetriesDeferredCommitFailure)|RecoveryWaitsFor(Traffic|MasterRouting)Commit)Postgres$|^TestXrayRecovery(WithSingleDBConnection|RetriesAfterTrafficLockTimeout|RequiresCompleteSharedClientTraffic)$' -count=1 -v | tee /tmp/postgres-xray-traffic-retry.log
+          go test -p=1 ./internal/web/job ./internal/web/service -run '^TestXray(Traffic(PollRetriesRolledBackSample|BatchSurvivesFullQueueAndWriterRestart|BatchRetriesDeferredCommitFailure|BatchKeepsAConcurrentOutboundReset)|RecoveryWaitsFor(Traffic|MasterRouting)Commit)Postgres$|^TestXrayRecovery(WithSingleDBConnection|RetriesAfterTrafficLockTimeout|RequiresCompleteSharedClientTraffic)$' -count=1 -v | tee /tmp/postgres-xray-traffic-retry.log
           passed=$(grep -c -- '^--- PASS: TestXray' /tmp/postgres-xray-traffic-retry.log || true)
-          if [ "$passed" -ne 8 ]; then
-            echo "expected 8 passing PostgreSQL Xray traffic retry and recovery tests, got $passed" >&2
+          if [ "$passed" -ne 9 ]; then
+            echo "expected 9 passing PostgreSQL Xray traffic retry and recovery tests, got $passed" >&2
             exit 1
           fi
 
@@ -411,10 +411,10 @@ jobs:
       - name: PostgreSQL attach candidate selection
         run: |
           set -o pipefail
-          go test ./internal/web/service -run '^Test(AttachCandidatesSelection|FrozenAttachSelectionFollowsFilter)Postgres$' -count=1 -v | tee /tmp/postgres-attach-selection.log
+          go test ./internal/web/service -run '^Test(AttachCandidatesSelection|FrozenAttachSelectionFollowsFilter|AttachExistingSearchMatchesComment)Postgres$' -count=1 -v | tee /tmp/postgres-attach-selection.log
           passed=$(grep -c -- '^--- PASS' /tmp/postgres-attach-selection.log || true)
-          if [ "$passed" -ne 2 ]; then
-            echo "expected 2 passing PostgreSQL attach selection tests, got $passed" >&2
+          if [ "$passed" -ne 3 ]; then
+            echo "expected 3 passing PostgreSQL attach selection tests, got $passed" >&2
             exit 1
           fi
 
@@ -1441,7 +1441,7 @@ jobs:
       - name: Stub internal/web/dist for go:embed
         run: mkdir -p internal/web/dist && touch internal/web/dist/.gitkeep
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           # Pinned: "latest" let the lint result drift between runs, so the same
           # commit could pass today and fail tomorrow on a new upstream release.
