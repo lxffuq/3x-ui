@@ -90,15 +90,15 @@ LOGE() { echo "$*" >&2; }
 gen_random_string() { echo "generated$1"; }
 postgresql_installed() { return 0; }
 confirm() {
-    if [[ "$1" == *"new password"* ]]; then
+    if [[ "$1" == *"新密码"* ]]; then
         echo 'confirm new password' >> events
         [[ "$TEST_MODE" != existingDBDeclined ]]
-    elif [[ "$1" == *"Start it now"* ]]; then
+    elif [[ "$1" == *"现在启动"* ]]; then
         echo 'confirm start' >> events
-    elif [[ "$1" == *"Create it empty"* ]]; then
+    elif [[ "$1" == *"空数据库"* ]]; then
         echo 'confirm create' >> events
         [[ "$TEST_MODE" != emptyServerDeclined ]]
-    elif [[ "$1" == *"value saved"* ]]; then
+    elif [[ "$1" == *"保存的值"* ]]; then
         echo 'confirm repair' >> events
         if [[ "$TEST_MODE" == concurrentEdit ]]; then echo "XUI_DB_TYPE=sqlite" > "$TEST_FILE"; fi
         if [[ "$TEST_MODE" == concurrentDSN ]]; then echo "XUI_DB_TYPE=postgres" > "$TEST_FILE"; fi

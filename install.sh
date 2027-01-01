@@ -286,7 +286,7 @@ ip_ssl_enable_openrc_cron() {
     # that died there stays listed as a zombie: the panel is PID 1 and does not reap it.
     if ! command -v rc-service >/dev/null; then
         if ps -e -o stat,comm | awk '$1 !~ /^Z/ && $2 == "crond" {found = 1} END {exit !found}' || crond; then return 0; fi
-        printf 'Could not start crond for IP certificate renewal.\n' >&2
+        printf '无法启动 crond，IP 证书续期将无法运行。\n' >&2
         return 1
     fi
     if rc-service crond status >/dev/null 2>&1; then return 0; fi

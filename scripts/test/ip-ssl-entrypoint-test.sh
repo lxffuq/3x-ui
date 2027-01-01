@@ -58,7 +58,7 @@ ip_ssl_enable_openrc_cron alpine || fail 'Alpine without OpenRC aborted IP certi
 CROND_PROCESS='Z    crond' ip_ssl_enable_openrc_cron alpine
 [[ "$(cat "$TEMP/container-cron")" == $'crond\ncrond' ]] || fail 'a crond that died was taken for a running one'
 if CROND_FAILS=1 ip_ssl_enable_openrc_cron alpine 2> "$TEMP/crond-failed"; then fail 'a crond that did not start was reported as running'; fi
-grep -q 'Could not start crond' "$TEMP/crond-failed" || fail 'a crond that did not start has no diagnostic'
+grep -q '无法启动 crond' "$TEMP/crond-failed" || fail 'a crond that did not start has no diagnostic'
 printf 'PASS: Alpine without OpenRC starts crond directly\n'
 
 # The entrypoint's own certificate block, with its fixed paths moved into the sandbox.
@@ -83,7 +83,7 @@ run_entrypoint_block
 rm "$TEMP/box/.acme.sh/acme.sh"
 run_entrypoint_block
 [[ "$(cat "$TEMP/entrypoint-calls")" == 'crond ' ]] || { cat "$TEMP/entrypoint-calls"; fail 'a container without acme.sh did not just start crond'; }
-grep -q 'IP certificate will not renew' "$TEMP/entrypoint-errors" || fail 'a certificate that cannot renew is not reported'
+grep -q 'IP 证书将无法续期' "$TEMP/entrypoint-errors" || fail 'a certificate that cannot renew is not reported'
 printf 'PASS: the container entrypoint restores the renewal jobs and reports a certificate that cannot renew\n'
 
 setup_ip_certificate() { return 1; }

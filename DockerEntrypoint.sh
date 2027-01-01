@@ -79,7 +79,7 @@ if [ -f /root/.acme.sh/acme.sh ]; then
         /usr/bin/x-ui restore-ip-ssl-job >/dev/null
     fi
 elif [ -f /root/cert/ip/.xui-ip-ssl/current/config ]; then
-    echo "The IP certificate will not renew: /root/.acme.sh is missing. Mount it as a volume and issue the certificate again." >&2
+    echo "IP 证书将无法续期：/root/.acme.sh 缺失。请将其挂载为卷并重新签发证书。" >&2
 fi
 
 # Always run crond, so a certificate issued later renews without a container restart.
