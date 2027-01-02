@@ -1983,7 +1983,7 @@ EOF
                 prompt_and_setup_ssl "${config_port}" "${config_webBasePath}" "${server_ip}" || [[ $? != 2 ]] || return 2
             else
                 [[ "$cert_readable" == true ]] ||
-                    echo -e "${red}Unable to read certificate settings; leaving TLS unchanged.${plain}" >&2
+                    echo -e "${red}无法读取证书设置；TLS 保持不变。${plain}" >&2
                 SSL_SCHEME="https"
                 SSL_HOST="${server_ip}"
             fi
@@ -2057,7 +2057,7 @@ EOF
 
             # If the panel is already installed but no certificate is configured, prompt for SSL now
             if [[ "$cert_readable" != true ]]; then
-                echo -e "${red}Unable to read certificate settings; leaving TLS unchanged.${plain}" >&2
+                echo -e "${red}无法读取证书设置；TLS 保持不变。${plain}" >&2
             elif [[ -z "${existing_cert}" ]]; then
                 echo ""
                 echo -e "${green}═══════════════════════════════════════════${plain}"
@@ -2098,7 +2098,7 @@ EOF
 
         # Existing install: if no cert configured, prompt user for SSL setup
         if ! existing_cert=$(read_existing_cert); then
-            echo -e "${red}Unable to read certificate settings; leaving TLS unchanged.${plain}" >&2
+            echo -e "${red}无法读取证书设置；TLS 保持不变。${plain}" >&2
         elif [[ -z "$existing_cert" ]]; then
             echo ""
             echo -e "${green}═══════════════════════════════════════════${plain}"

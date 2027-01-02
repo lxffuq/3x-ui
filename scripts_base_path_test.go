@@ -461,7 +461,7 @@ func TestInstallerKeepsTLSWhenCertificateLookupFails(t *testing.T) {
 				if gotSSL := statErr == nil; gotSSL != tc.wantSSL {
 					t.Errorf("SSL setup opened = %t, want %t\n%s", gotSSL, tc.wantSSL, out)
 				}
-				diag := "Unable to read certificate settings; leaving TLS unchanged."
+				diag := "无法读取证书设置；TLS 保持不变。"
 				if gotDiag := strings.Contains(out, diag); gotDiag != tc.wantDiag {
 					t.Errorf("diagnostic shown = %t, want %t\n%s", gotDiag, tc.wantDiag, out)
 				}
@@ -520,8 +520,8 @@ func TestInstallerOffersSSLForTheChosenDatabase(t *testing.T) {
 // A panel that serves TLS keeps its certificate, so the summary must not send the operator to http.
 func TestInstallerSummaryOfAPanelThatKeepsItsCertificate(t *testing.T) {
 	for mode, want := range map[string]string{
-		"":             "SSL Certificate: Enabled and configured",
-		"cert_failure": "SSL Certificate: unknown",
+		"":             "SSL 证书：已启用并配置",
+		"cert_failure": "SSL 证书：未知",
 	} {
 		dir, out, err := runScriptConfig(t, "install.sh", "/", true, mode, 1, false)
 		if err != nil {
