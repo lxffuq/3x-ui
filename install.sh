@@ -1755,6 +1755,20 @@ prompt_and_setup_ssl() {
     esac
 }
 
+# A lookup that fails (status 1) must not read as "no certificate", which opens SSL setup.
+# No [[:space:]] here: the mawk of Debian 10 and Ubuntu 18.04 never matches it.
+read_existing_cert() {
+    local output
+    output=$("${xui_folder}/x-ui" setting -getCert) || return 1
+    printf '%s\n' "$output" | awk '
+        /^get .* failed, error info:/ { failed = 1 }
+        /^cert:/ { certs++; sub(/^cert:/, ""); gsub(/[ \t\r]/, ""); cert = $0 }
+        END {
+            if (failed || certs != 1) exit 1
+            print cert
+        }'
+}
+
 config_after_install() {
     local settings existing_webBasePath
     if ! settings=$("${xui_folder}/x-ui" setting -show) ||
@@ -1773,8 +1787,8 @@ config_after_install() {
     existing_webBasePath=${existing_webBasePath#/}
     local existing_hasDefaultCredential=$(printf '%s\n' "$settings" | awk '/^hasDefaultCredential: / {print $2}')
     local existing_port=$(printf '%s\n' "$settings" | awk '/^port: / {print $2}')
-    # Properly detect empty cert by checking if cert: line exists and has content after it
-    local existing_cert=$(${xui_folder}/x-ui setting -getCert | grep 'cert:' | awk -F': ' '{print $2}' | tr -d '[:space:]')
+    local existing_cert cert_readable=true
+    existing_cert=$(read_existing_cert) || cert_readable=false
     local URL_lists=(
         "https://api4.ipify.org"
         "https://ipv4.icanhazip.com"
@@ -1952,16 +1966,27 @@ EOF
                 exit 1
             fi
 
-            echo ""
-            echo -e "${green}═══════════════════════════════════════════${plain}"
-            echo -e "${green}     SSL 证书设置（推荐）                  ${plain}"
-            echo -e "${green}═══════════════════════════════════════════${plain}"
-            echo -e "${yellow}强烈建议使用 SSL，仅在反向代理${plain}"
-            echo -e "${yellow}或 SSH 隧道为您处理 TLS 时才可跳过。${plain}"
-            echo -e "${yellow}Let's Encrypt 现在同时支持域名和 IP 地址！${plain}"
-            echo ""
+            # Read again: the database may have been chosen just now. A new one holds no certificate, and
+            # one of another server names a file that is not here.
+            cert_readable=true
+            existing_cert=$(read_existing_cert) || cert_readable=false
+            if [[ "$cert_readable" == true && ! -s "$existing_cert" ]]; then
+                echo ""
+                echo -e "${green}═══════════════════════════════════════════${plain}"
+                echo -e "${green}     SSL 证书设置（推荐）                  ${plain}"
+                echo -e "${green}═══════════════════════════════════════════${plain}"
+                echo -e "${yellow}强烈建议使用 SSL，仅在反向代理${plain}"
+                echo -e "${yellow}或 SSH 隧道为您处理 TLS 时才可跳过。${plain}"
+                echo -e "${yellow}Let's Encrypt 现在同时支持域名和 IP 地址！${plain}"
+                echo ""
 
-            prompt_and_setup_ssl "${config_port}" "${config_webBasePath}" "${server_ip}" || [[ $? != 2 ]] || return 2
+                prompt_and_setup_ssl "${config_port}" "${config_webBasePath}" "${server_ip}" || [[ $? != 2 ]] || return 2
+            else
+                [[ "$cert_readable" == true ]] ||
+                    echo -e "${red}Unable to read certificate settings; leaving TLS unchanged.${plain}" >&2
+                SSL_SCHEME="https"
+                SSL_HOST="${server_ip}"
+            fi
 
             # Retrieve the API token for display
             local config_apiToken=$(${xui_folder}/x-ui setting -getApiToken | grep -Eo 'apiToken: .+' | awk '{print $2}')
@@ -1980,7 +2005,9 @@ EOF
             echo -e "${green}API Token:   ${config_apiToken}${plain}"
             echo -e "${green}═══════════════════════════════════════════${plain}"
             echo -e "${yellow}⚠ 重要：请妥善保存这些凭据！${plain}"
-            if [[ "$SSL_SCHEME" == "https" ]]; then
+            if [[ "$cert_readable" != true ]]; then
+                echo -e "${yellow}⚠ SSL 证书：未知——无法读取其设置，已保持不变。${plain}"
+            elif [[ "$SSL_SCHEME" == "https" ]]; then
                 echo -e "${yellow}⚠ SSL 证书：已启用并配置${plain}"
             else
                 echo -e "${yellow}⚠ SSL 证书：已跳过——面板仅支持 HTTP，请使用反向代理或 SSH 隧道。${plain}"
@@ -2029,7 +2056,9 @@ EOF
             echo -e "${green}新路径：${config_webBasePath}${plain}"
 
             # If the panel is already installed but no certificate is configured, prompt for SSL now
-            if [[ -z "${existing_cert}" ]]; then
+            if [[ "$cert_readable" != true ]]; then
+                echo -e "${red}Unable to read certificate settings; leaving TLS unchanged.${plain}" >&2
+            elif [[ -z "${existing_cert}" ]]; then
                 echo ""
                 echo -e "${green}═══════════════════════════════════════════${plain}"
                 echo -e "${green}     SSL 证书设置（推荐）                  ${plain}"
@@ -2068,9 +2097,9 @@ EOF
         fi
 
         # Existing install: if no cert configured, prompt user for SSL setup
-        # Properly detect empty cert by checking if cert: line exists and has content after it
-        existing_cert=$(${xui_folder}/x-ui setting -getCert | grep 'cert:' | awk -F': ' '{print $2}' | tr -d '[:space:]')
-        if [[ -z "$existing_cert" ]]; then
+        if ! existing_cert=$(read_existing_cert); then
+            echo -e "${red}Unable to read certificate settings; leaving TLS unchanged.${plain}" >&2
+        elif [[ -z "$existing_cert" ]]; then
             echo ""
             echo -e "${green}═══════════════════════════════════════════${plain}"
             echo -e "${green}     SSL 证书设置（推荐）                  ${plain}"
@@ -2706,6 +2735,12 @@ install_x-ui() {
         echo -e "${red}错误：无法将面板限制为仅监听 127.0.0.1；停止安装。${plain}" >&2
         exit 1
     }
+    # SSL setup's reload command may have started the panel, whose database lock blocks migrate.
+    if [[ $release == "alpine" ]]; then
+        rc-service x-ui stop > /dev/null 2>&1
+    else
+        systemctl stop x-ui > /dev/null 2>&1
+    fi
     if ! "${xui_folder}/x-ui" migrate; then
         echo -e "${red}错误：数据库迁移失败；停止安装。${plain}" >&2
         exit 1
